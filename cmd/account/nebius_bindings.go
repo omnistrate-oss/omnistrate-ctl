@@ -29,6 +29,7 @@ type nebiusBindingFileEntry struct {
 	PrivateKeyPemFile  string `yaml:"privateKeyPemFile"`
 	PrivateKeyFile     string `yaml:"privateKeyFile"`
 	PrivateKeyFilePath string `yaml:"privateKeyFilePath"`
+	OwnsArtifactBucket *bool  `yaml:"ownsArtifactBucket"`
 }
 
 func parseNebiusBindingsFile(path string) ([]openapiclient.NebiusAccountBindingInput, error) {
@@ -131,10 +132,11 @@ func (entry nebiusBindingFileEntry) toAPI(baseDir string) (openapiclient.NebiusA
 	}
 
 	return openapiclient.NebiusAccountBindingInput{
-		PrivateKeyPEM:    privateKeyPEM,
-		ProjectID:        strings.TrimSpace(projectID),
-		PublicKeyID:      strings.TrimSpace(publicKeyID),
-		ServiceAccountID: strings.TrimSpace(serviceAccountID),
+		OwnsArtifactBucket: entry.OwnsArtifactBucket,
+		PrivateKeyPEM:      privateKeyPEM,
+		ProjectID:          strings.TrimSpace(projectID),
+		PublicKeyID:        strings.TrimSpace(publicKeyID),
+		ServiceAccountID:   strings.TrimSpace(serviceAccountID),
 	}, nil
 }
 
