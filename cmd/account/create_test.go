@@ -102,6 +102,34 @@ bindings:
 	assert.Equal(t, "service-account-1", bindings[0].ServiceAccountID)
 	assert.Equal(t, "public-key-1", bindings[0].PublicKeyID)
 	assert.Equal(t, "PEM DATA", bindings[0].PrivateKeyPEM)
+	assert.Nil(t, bindings[0].OwnsArtifactBucket)
+}
+
+func TestParseNebiusBindingsFile_OwnsArtifactBucket(t *testing.T) {
+	tempDir := t.TempDir()
+	privateKeyPath := filepath.Join(tempDir, "private.pem")
+	require.NoError(t, os.WriteFile(privateKeyPath, []byte("PEM DATA"), 0600))
+
+	bindingsPath := filepath.Join(tempDir, "bindings.yaml")
+	require.NoError(t, os.WriteFile(bindingsPath, []byte(`
+bindings:
+  - projectId: project-1
+    serviceAccountId: service-account-1
+    publicKeyId: public-key-1
+    privateKeyPEMFile: private.pem
+  - projectId: project-2
+    serviceAccountId: service-account-2
+    publicKeyId: public-key-2
+    privateKeyPEMFile: private.pem
+    ownsArtifactBucket: true
+`), 0600))
+
+	bindings, err := parseNebiusBindingsFile(bindingsPath)
+	require.NoError(t, err)
+	require.Len(t, bindings, 2)
+	assert.Nil(t, bindings[0].OwnsArtifactBucket)
+	require.NotNil(t, bindings[1].OwnsArtifactBucket)
+	assert.True(t, *bindings[1].OwnsArtifactBucket)
 }
 
 func TestParseNebiusBindingsFile_IgnoresLegacyRegionField(t *testing.T) {
