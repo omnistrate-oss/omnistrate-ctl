@@ -137,6 +137,14 @@ func TestDescribeManagedArtifactRelease(t *testing.T) {
 			"releasedAt":      "2026-09-18T12:00:00Z",
 			"amenityCount":    1,
 			"artifactCount":   1,
+			"targetStatus": map[string]any{
+				"totalTargetCount":      0,
+				"pendingTargetCount":    0,
+				"inProgressTargetCount": 0,
+				"readyTargetCount":      0,
+				"failedTargetCount":     0,
+				"skippedTargetCount":    0,
+			},
 			"artifacts": []map[string]any{{
 				"amenityName":  "cert-manager",
 				"artifactKey":  "chart",
@@ -170,10 +178,13 @@ func TestListManagedArtifactSyncsSendsFilters(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"syncs": []map[string]any{{
-				"id":            "spabs-123",
-				"bundleVersion": "r0000020",
-				"status":        "FAILED",
-				"target":        map[string]any{"id": "hc-123"},
+				"id":                     "spabs-123",
+				"bundleVersion":          "r0000020",
+				"status":                 "FAILED",
+				"artifactCount":          0,
+				"completedArtifactCount": 0,
+				"failedArtifactCount":    0,
+				"target":                 map[string]any{"id": "hc-123"},
 			}},
 			"nextPageToken": "next-token",
 		})
@@ -238,10 +249,13 @@ func TestDescribeManagedArtifactSync(t *testing.T) {
 		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id":            "spabs-123",
-			"bundleVersion": "r0000020",
-			"status":        "READY",
-			"target":        map[string]any{"id": "hc-123", "region": "us-east-2"},
+			"id":                     "spabs-123",
+			"bundleVersion":          "r0000020",
+			"status":                 "READY",
+			"artifactCount":          1,
+			"completedArtifactCount": 1,
+			"failedArtifactCount":    0,
+			"target":                 map[string]any{"id": "hc-123", "region": "us-east-2"},
 			"artifacts": []map[string]any{{
 				"amenityName": "cert-manager",
 				"artifactKey": "chart",
@@ -278,7 +292,14 @@ func TestManagedArtifactSyncActions(t *testing.T) {
 				assert.Equal(t, testCase.path, r.URL.Path)
 				assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"id": "spabs-123", "bundleVersion": "r0000020", "status": "READY"})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":                     "spabs-123",
+					"bundleVersion":          "r0000020",
+					"status":                 "READY",
+					"artifactCount":          0,
+					"completedArtifactCount": 0,
+					"failedArtifactCount":    0,
+				})
 			}))
 			defer server.Close()
 			setManagedArtifactTestHost(t, server.URL)

@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const accessRequestTestAPIPath = "/2022-09-01-00/fleet/access-requests"
+
 func TestCreateAndListAccessRequests(t *testing.T) {
 	var createRequest CreateAccessRequestRequest
 	var listQuery url.Values
@@ -24,7 +26,7 @@ func TestCreateAndListAccessRequests(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == accessRequestAPIPath:
+		case r.Method == http.MethodPost && r.URL.Path == accessRequestTestAPIPath:
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&createRequest))
 			require.NoError(t, json.NewEncoder(w).Encode(model.AccessRequest{
 				ID:               "ar-created",
@@ -33,7 +35,7 @@ func TestCreateAndListAccessRequests(t *testing.T) {
 				Reason:           valueOrEmpty(createRequest.Reason),
 				Status:           "PENDING",
 			}))
-		case r.Method == http.MethodGet && r.URL.Path == accessRequestAPIPath:
+		case r.Method == http.MethodGet && r.URL.Path == accessRequestTestAPIPath:
 			listQuery = r.URL.Query()
 			require.NoError(t, json.NewEncoder(w).Encode(model.AccessRequestList{Requests: []model.AccessRequest{{ID: "ar-created", Status: "PENDING"}}}))
 		default:
@@ -74,18 +76,18 @@ func TestAccessRequestLifecycleActions(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 
 		switch r.URL.Path {
-		case accessRequestAPIPath + "/ar-described":
+		case accessRequestTestAPIPath + "/ar-described":
 			assert.Equal(t, http.MethodGet, r.Method)
 			require.NoError(t, json.NewEncoder(w).Encode(model.AccessRequest{ID: "ar-described", Status: "APPROVED"}))
-		case accessRequestAPIPath + "/ar-approved/approve":
+		case accessRequestTestAPIPath + "/ar-approved/approve":
 			assert.Equal(t, http.MethodPost, r.Method)
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&approveRequest))
 			require.NoError(t, json.NewEncoder(w).Encode(model.AccessRequest{ID: "ar-approved", Status: "APPROVED"}))
-		case accessRequestAPIPath + "/ar-denied/deny":
+		case accessRequestTestAPIPath + "/ar-denied/deny":
 			assert.Equal(t, http.MethodPost, r.Method)
 			assert.Equal(t, int64(0), r.ContentLength)
 			require.NoError(t, json.NewEncoder(w).Encode(model.AccessRequest{ID: "ar-denied", Status: "DENIED"}))
-		case accessRequestAPIPath + "/ar-revoked/revoke":
+		case accessRequestTestAPIPath + "/ar-revoked/revoke":
 			assert.Equal(t, http.MethodPost, r.Method)
 			assert.Equal(t, int64(0), r.ContentLength)
 			require.NoError(t, json.NewEncoder(w).Encode(model.AccessRequest{ID: "ar-revoked", Status: "REVOKED"}))
