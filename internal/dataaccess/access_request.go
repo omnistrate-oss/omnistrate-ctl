@@ -14,9 +14,9 @@ import (
 
 // CreateAccessRequestRequest contains the inputs for creating or reusing an access request.
 type CreateAccessRequestRequest struct {
-	DeploymentCellID string
-	Role             string
-	Reason           *string
+	DeploymentCellID string  `json:"deploymentCellId"`
+	Role             string  `json:"role"`
+	Reason           *string `json:"reason,omitempty"`
 }
 
 // ListAccessRequestsOptions contains optional access-request filters.
@@ -27,7 +27,7 @@ type ListAccessRequestsOptions struct {
 
 // ApproveAccessRequestRequest contains optional manual approval settings.
 type ApproveAccessRequestRequest struct {
-	DurationMinutes *int
+	DurationMinutes *int `json:"durationMinutes,omitempty"`
 }
 
 // AccessRequestAPIError preserves the HTTP and API error details returned by

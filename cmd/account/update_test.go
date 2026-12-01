@@ -1,6 +1,7 @@
 package account
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -267,6 +268,20 @@ func TestPrintPrivateArtifactPushResult_JSONWarnsOnStderr(t *testing.T) {
 	assert.True(t, json.Valid([]byte(stdout)), stdout)
 	assert.Contains(t, string(stderr), "the setting could not be confirmed")
 	assert.Contains(t, string(stderr), "update the existing AWS CloudFormation stack")
+}
+
+func TestPrintPrivateArtifactPushNextStepMsgUsesCloudFormationTemplateURL(t *testing.T) {
+	const updateURL = "https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/update?stackId=example"
+	var output bytes.Buffer
+
+	printPrivateArtifactPushNextStepMsg(&output, &openapiclient.DescribeAccountConfigResult{
+		Id:                           "ac-123",
+		Name:                         "account",
+		Status:                       "PENDING_UPDATE",
+		AwsCloudFormationTemplateURL: ptr(updateURL),
+	}, privateArtifactPushStackUpdateRequired)
+
+	assert.Contains(t, output.String(), "CloudFormation stack update URL: "+updateURL)
 }
 
 func TestValidateUpdateTargetAccount(t *testing.T) {
