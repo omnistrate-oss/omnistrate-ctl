@@ -88,7 +88,15 @@ func runDelete(cmd *cobra.Command, args []string) error {
 	}
 
 	if !found {
-		utils.PrintError(fmt.Errorf("deployment cell with ID '%s' and customer email '%s' not found", id, customerEmail))
+		if customerEmail == "" {
+			err = fmt.Errorf(
+				"deployment cell with ID or key '%s' not found; pass --customer-email for a customer-owned deployment cell",
+				id,
+			)
+		} else {
+			err = fmt.Errorf("deployment cell with ID or key '%s' and customer email '%s' not found", id, customerEmail)
+		}
+		utils.PrintError(err)
 		return fmt.Errorf("deployment cell not found")
 	}
 
