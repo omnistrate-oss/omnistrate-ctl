@@ -24,7 +24,7 @@ var deleteCmd = &cobra.Command{
 func init() {
 	deleteCmd.Flags().StringP("id", "i", "", "Deployment cell ID (required)")
 	deleteCmd.Flags().BoolP("force", "f", false, "Force delete without confirmation")
-	deleteCmd.Flags().StringP("customer-email", "c", "", "Customer email to filter by (required)")
+	deleteCmd.Flags().StringP("customer-email", "c", "", "Customer email for customer-owned deployment cells; omit for service-provider-owned cells")
 	_ = deleteCmd.MarkFlagRequired("id")
 }
 
