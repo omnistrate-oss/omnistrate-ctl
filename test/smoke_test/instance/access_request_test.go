@@ -186,8 +186,7 @@ func accessRequestIDFromServiceAccountUsername(username string) string {
 func accessRequestAuditEventsPresent(events []openapiclientfleet.FleetAuditEvent, requestID string) (created, approved bool) {
 	for eventIndex := range events {
 		event := &events[eventIndex]
-		eventCategory, ok := event.AdditionalProperties["eventCategory"].(string)
-		if !ok || eventCategory != accessRequestAuditEventCategory || !strings.Contains(event.Message, requestID) {
+		if event.GetEventCategory() != accessRequestAuditEventCategory || !strings.Contains(event.Message, requestID) {
 			continue
 		}
 		switch event.ResourceName {
@@ -202,16 +201,17 @@ func accessRequestAuditEventsPresent(events []openapiclientfleet.FleetAuditEvent
 
 func TestAccessRequestAuditEventsPresent(t *testing.T) {
 	requestID := "ar-test"
+	eventCategory := accessRequestAuditEventCategory
 	events := []openapiclientfleet.FleetAuditEvent{
 		{
-			ResourceName:         "Access request created",
-			Message:              "Access request " + requestID + " was created.",
-			AdditionalProperties: map[string]interface{}{"eventCategory": accessRequestAuditEventCategory},
+			ResourceName:  "Access request created",
+			Message:       "Access request " + requestID + " was created.",
+			EventCategory: &eventCategory,
 		},
 		{
-			ResourceName:         "Access request approved",
-			Message:              "Access request " + requestID + " was approved.",
-			AdditionalProperties: map[string]interface{}{"eventCategory": accessRequestAuditEventCategory},
+			ResourceName:  "Access request approved",
+			Message:       "Access request " + requestID + " was approved.",
+			EventCategory: &eventCategory,
 		},
 	}
 

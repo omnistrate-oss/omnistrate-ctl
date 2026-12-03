@@ -394,7 +394,7 @@ func printPrivateArtifactPushNextStepMsg(
 	if account.StatusMessage != "" {
 		details += fmt.Sprintf("\nStatus: %s (%s)", account.Status, account.StatusMessage)
 	}
-	if updateURL := utils.FromPtr(account.AwsCloudFormationUpdateURL); updateURL != "" {
+	if updateURL := account.GetAwsCloudFormationTemplateURL(); updateURL != "" {
 		details += fmt.Sprintf("\nCloudFormation stack update URL: %s", updateURL)
 	}
 

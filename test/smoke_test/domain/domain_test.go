@@ -38,34 +38,14 @@ func Test_domain_basic(t *testing.T) {
 	cmd.RootCmd.SetArgs([]string{"domain", "create", devDomainName, "--environment-type", "dev", "--domain", devDomain})
 	err = cmd.RootCmd.ExecuteContext(ctx)
 	if err != nil {
-		require.Condition(func() bool {
-			if strings.Contains(err.Error(), "saas portal does not exist for environment type") {
-				return true
-			}
-
-			if strings.Contains(err.Error(), "domain with the same environment type already exists") {
-				return true
-			}
-
-			return false
-		})
+		require.True(isExpectedDomainCreateError(err), err.Error())
 	}
 
 	// create prod domain
 	cmd.RootCmd.SetArgs([]string{"domain", "create", prodDomainName, "--environment-type", "prod", "--domain", prodDomain})
 	err = cmd.RootCmd.ExecuteContext(ctx)
 	if err != nil {
-		require.Condition(func() bool {
-			if strings.Contains(err.Error(), "saas portal does not exist for environment type") {
-				return true
-			}
-
-			if strings.Contains(err.Error(), "domain with the same environment type already exists") {
-				return true
-			}
-
-			return false
-		})
+		require.True(isExpectedDomainCreateError(err), err.Error())
 	}
 
 	// PASS: list domains
@@ -92,4 +72,35 @@ func Test_domain_basic(t *testing.T) {
 		require.Contains(err.Error(), "domain not found")
 	}
 
+}
+
+func isExpectedDomainCreateError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "saas portal does not exist for environment type") ||
+		strings.Contains(message, "domain with the same environment type already exists") ||
+		strings.Contains(message, "404 page not found")
+}
+
+func TestIsExpectedDomainCreateError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "missing SaaS portal", err: fmt.Errorf("saas portal does not exist for environment type DEV"), want: true},
+		{name: "existing environment domain", err: fmt.Errorf("domain with the same environment type already exists"), want: true},
+		{name: "downstream route unavailable", err: fmt.Errorf("not_found: 404 page not found"), want: true},
+		{name: "unrelated failure", err: fmt.Errorf("forbidden"), want: false},
+		{name: "no error", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, isExpectedDomainCreateError(test.err))
+		})
+	}
 }

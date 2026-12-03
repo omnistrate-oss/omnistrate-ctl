@@ -1,24 +1,16 @@
 package dataaccess
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
-	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
+	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 )
-
-const accessRequestAPIPath = "/2022-09-01-00/fleet/access-requests"
-
-// The access-request API contract is newer than the currently released
-// omnistrate-sdk-go client, so this file calls the public REST routes directly.
 
 // CreateAccessRequestRequest contains the inputs for creating or reusing an access request.
 type CreateAccessRequestRequest struct {
@@ -62,144 +54,169 @@ func IsAccessRequestNotFound(err error) bool {
 	return errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound
 }
 
-func accessRequestURL(pathSegments ...string) string {
-	requestURL := fmt.Sprintf("%s://%s%s", config.GetHostScheme(), config.GetHost(), accessRequestAPIPath)
-	for _, segment := range pathSegments {
-		requestURL += "/" + url.PathEscape(segment)
+func handleAccessRequestError(response *http.Response, err error) error {
+	if err == nil {
+		return nil
 	}
-	return requestURL
-}
 
-func doAccessRequest(ctx context.Context, token, method, requestURL string, body, result any) error {
-	var requestBody io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("failed to marshal access request: %w", err)
+	statusCode := 0
+	if response != nil {
+		statusCode = response.StatusCode
+	}
+
+	var serviceErr *openapiclientfleet.GenericOpenAPIError
+	if !errors.As(err, &serviceErr) {
+		return err
+	}
+
+	if apiError, ok := serviceErr.Model().(openapiclientfleet.Error); ok {
+		return &AccessRequestAPIError{
+			StatusCode: statusCode,
+			Name:       apiError.Name,
+			Message:    apiError.Message,
 		}
-		requestBody = bytes.NewReader(encoded)
 	}
 
-	request, err := http.NewRequestWithContext(ctx, method, requestURL, requestBody)
-	if err != nil {
-		return fmt.Errorf("failed to create access request API request: %w", err)
-	}
-	authorization := token
-	if !strings.Contains(authorization, " ") {
-		authorization = "Bearer " + authorization
-	}
-	request.Header.Set("Authorization", authorization)
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", config.GetUserAgent())
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-
-	response, err := getRetryableHttpClient().Do(request) //nolint:gosec // CLI intentionally targets the configured Omnistrate API host.
-	if err != nil {
-		return fmt.Errorf("access request API request failed: %w", err)
-	}
-	defer response.Body.Close()
-
-	responseBody, err := io.ReadAll(response.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read access request API response: %w", err)
-	}
-	if response.StatusCode >= http.StatusBadRequest {
+	body := strings.TrimSpace(string(serviceErr.Body()))
+	if statusCode >= http.StatusBadRequest {
 		var apiError struct {
 			Name    string `json:"name"`
 			Message string `json:"message"`
 		}
-		if json.Unmarshal(responseBody, &apiError) == nil && apiError.Message != "" {
-			return &AccessRequestAPIError{
-				StatusCode: response.StatusCode,
-				Name:       apiError.Name,
-				Message:    apiError.Message,
-			}
+		if json.Unmarshal(serviceErr.Body(), &apiError) == nil && apiError.Message != "" {
+			return &AccessRequestAPIError{StatusCode: statusCode, Name: apiError.Name, Message: apiError.Message}
 		}
-		return &AccessRequestAPIError{
-			StatusCode: response.StatusCode,
-			Message:    strings.TrimSpace(string(responseBody)),
-		}
+		return &AccessRequestAPIError{StatusCode: statusCode, Message: body}
 	}
+	if body == "" || body == "null" {
+		return fmt.Errorf("access request API returned %d without a JSON result", statusCode)
+	}
+	return fmt.Errorf("failed to decode access request API response: %w", err)
+}
 
-	if result != nil {
-		trimmedBody := bytes.TrimSpace(responseBody)
-		if len(trimmedBody) == 0 || bytes.Equal(trimmedBody, []byte("null")) {
-			return fmt.Errorf("access request API returned %d without a JSON result", response.StatusCode)
-		}
-		if err := json.Unmarshal(responseBody, result); err != nil {
-			return fmt.Errorf("failed to decode access request API response: %w", err)
-		}
+func convertAccessRequest(result *openapiclientfleet.AccessRequest) (*model.AccessRequest, error) {
+	if result == nil {
+		return nil, fmt.Errorf("access request API returned 200 without a JSON result")
 	}
-	return nil
+	return convertSDKResult[model.AccessRequest](result)
 }
 
 // CreateAccessRequest creates or reuses an access request for a deployment cell.
 func CreateAccessRequest(ctx context.Context, token string, request CreateAccessRequestRequest) (*model.AccessRequest, error) {
-	var result model.AccessRequest
-	if err := doAccessRequest(ctx, token, http.MethodPost, accessRequestURL(), request, &result); err != nil {
-		return nil, err
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	sdkRequest := openapiclientfleet.NewCreateAccessRequestRequest2(request.DeploymentCellID, request.Role)
+	sdkRequest.Reason = request.Reason
+
+	result, response, err := getFleetClient().AccessRequestsApiAPI.
+		AccessRequestsApiCreateAccessRequest(ctxWithToken).
+		CreateAccessRequestRequest2(*sdkRequest).
+		Execute()
+	defer func() {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleAccessRequestError(response, err)
 	}
-	return &result, nil
+	return convertAccessRequest(result)
 }
 
 // DescribeAccessRequest returns one access request by ID.
 func DescribeAccessRequest(ctx context.Context, token, accessRequestID string) (*model.AccessRequest, error) {
-	var result model.AccessRequest
-	if err := doAccessRequest(ctx, token, http.MethodGet, accessRequestURL(accessRequestID), nil, &result); err != nil {
-		return nil, err
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	result, response, err := getFleetClient().AccessRequestsApiAPI.
+		AccessRequestsApiDescribeAccessRequest(ctxWithToken, accessRequestID).
+		Execute()
+	defer func() {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleAccessRequestError(response, err)
 	}
-	return &result, nil
+	return convertAccessRequest(result)
 }
 
 // ListAccessRequests lists access requests visible to the authenticated organization.
 func ListAccessRequests(ctx context.Context, token string, options ListAccessRequestsOptions) (*model.AccessRequestList, error) {
-	requestURL, err := url.Parse(accessRequestURL())
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse access request list URL: %w", err)
-	}
-	query := requestURL.Query()
-	for _, status := range options.Statuses {
-		query.Add("statuses", status)
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	request := getFleetClient().AccessRequestsApiAPI.AccessRequestsApiListAccessRequests(ctxWithToken)
+	if len(options.Statuses) > 0 {
+		request = request.Statuses(options.Statuses)
 	}
 	if options.IncludeDeleted {
-		query.Set("includeDeleted", "true")
+		request = request.IncludeDeleted(true)
 	}
-	requestURL.RawQuery = query.Encode()
 
-	var result model.AccessRequestList
-	if err := doAccessRequest(ctx, token, http.MethodGet, requestURL.String(), nil, &result); err != nil {
-		return nil, err
+	result, response, err := request.Execute()
+	defer func() {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleAccessRequestError(response, err)
 	}
-	return &result, nil
+	return convertSDKResult[model.AccessRequestList](result)
 }
 
 // ApproveAccessRequest approves a pending request, optionally overriding the default duration.
 func ApproveAccessRequest(ctx context.Context, token, accessRequestID string, request ApproveAccessRequestRequest) (*model.AccessRequest, error) {
-	var result model.AccessRequest
-	if err := doAccessRequest(ctx, token, http.MethodPost, accessRequestURL(accessRequestID, "approve"), request, &result); err != nil {
-		return nil, err
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	sdkRequest := openapiclientfleet.NewApproveAccessRequestRequest2()
+	if request.DurationMinutes != nil {
+		sdkRequest.SetDurationMinutes(int64(*request.DurationMinutes))
 	}
-	return &result, nil
+
+	result, response, err := getFleetClient().AccessRequestsApiAPI.
+		AccessRequestsApiApproveAccessRequest(ctxWithToken, accessRequestID).
+		ApproveAccessRequestRequest2(*sdkRequest).
+		Execute()
+	defer func() {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleAccessRequestError(response, err)
+	}
+	return convertAccessRequest(result)
 }
 
 // DenyAccessRequest denies a pending access request.
 func DenyAccessRequest(ctx context.Context, token, accessRequestID string) (*model.AccessRequest, error) {
-	var result model.AccessRequest
-	if err := doAccessRequest(ctx, token, http.MethodPost, accessRequestURL(accessRequestID, "deny"), nil, &result); err != nil {
-		return nil, err
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	result, response, err := getFleetClient().AccessRequestsApiAPI.
+		AccessRequestsApiDenyAccessRequest(ctxWithToken, accessRequestID).
+		Execute()
+	defer func() {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleAccessRequestError(response, err)
 	}
-	return &result, nil
+	return convertAccessRequest(result)
 }
 
 // RevokeAccessRequest revokes an approved access request.
 func RevokeAccessRequest(ctx context.Context, token, accessRequestID string) (*model.AccessRequest, error) {
-	var result model.AccessRequest
-	if err := doAccessRequest(ctx, token, http.MethodPost, accessRequestURL(accessRequestID, "revoke"), nil, &result); err != nil {
-		return nil, err
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	result, response, err := getFleetClient().AccessRequestsApiAPI.
+		AccessRequestsApiRevokeAccessRequest(ctxWithToken, accessRequestID).
+		Execute()
+	defer func() {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleAccessRequestError(response, err)
 	}
-	return &result, nil
+	return convertAccessRequest(result)
 }
 
 // IsKubeConfigAccessRequestError reports whether kubeconfig issuance was blocked

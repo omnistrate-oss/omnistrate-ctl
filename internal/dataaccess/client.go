@@ -1,7 +1,9 @@
 package dataaccess
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httputil"
@@ -16,6 +18,14 @@ import (
 
 // Configure registration api client
 func getV1Client() *openapiclientv1.APIClient {
+	return newV1Client(getRetryableHttpClient())
+}
+
+func getNonRetryingV1Client() *openapiclientv1.APIClient {
+	return newV1Client(getNonRetryingHttpClient())
+}
+
+func newV1Client(httpClient *http.Client) *openapiclientv1.APIClient {
 	configuration := openapiclientv1.NewConfiguration()
 	configuration.Host = config.GetHost()
 	configuration.Scheme = config.GetHostScheme()
@@ -29,11 +39,30 @@ func getV1Client() *openapiclientv1.APIClient {
 	}
 	configuration.Servers = servers
 
-	configuration.HTTPClient = getRetryableHttpClient()
+	configuration.HTTPClient = httpClient
 
 	apiClient := openapiclientv1.NewAPIClient(configuration)
 
 	return apiClient
+}
+
+func convertSDKResult[T any](source any) (*T, error) {
+	if source == nil {
+		return nil, fmt.Errorf("SDK result is empty")
+	}
+	data, err := json.Marshal(source)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode SDK result: %w", err)
+	}
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil, fmt.Errorf("SDK result is empty")
+	}
+
+	var result T
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, fmt.Errorf("failed to decode SDK result: %w", err)
+	}
+	return &result, nil
 }
 
 func handleV1Error(err error) error {
@@ -45,6 +74,13 @@ func handleV1Error(err error) error {
 		}
 		apiError, ok := serviceErr.Model().(openapiclientv1.Error)
 		if !ok {
+			var fallbackError struct {
+				Name    string `json:"name"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(serviceErr.Body(), &fallbackError) == nil && fallbackError.Message != "" {
+				return fmt.Errorf("%s\nDetail: %s", fallbackError.Name, fallbackError.Message)
+			}
 			return fmt.Errorf("%s\nDetail: %s", serviceErr.Error(), string(serviceErr.Body()))
 		}
 		return fmt.Errorf("%s\nDetail: %s", apiError.Name, apiError.Message)
@@ -82,6 +118,13 @@ func handleFleetError(err error) error {
 		}
 		apiError, ok := serviceErr.Model().(openapiclientfleet.Error)
 		if !ok {
+			var fallbackError struct {
+				Name    string `json:"name"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(serviceErr.Body(), &fallbackError) == nil && fallbackError.Message != "" {
+				return fmt.Errorf("%s\nDetail: %s", fallbackError.Name, fallbackError.Message)
+			}
 			return fmt.Errorf("%s\nDetail: %s", serviceErr.Error(), string(serviceErr.Body()))
 		}
 		return fmt.Errorf("%s\nDetail: %s", apiError.Name, apiError.Message)
