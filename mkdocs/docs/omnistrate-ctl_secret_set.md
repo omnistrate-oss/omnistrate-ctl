@@ -18,12 +18,20 @@ omnistrate-ctl secret set dev my-secret my-value
 
 # Set a secret for prod environment
 omnistrate-ctl secret set prod db-password secret123
+
+# Read the value from a file (keeps it out of shell history and process listings)
+omnistrate-ctl secret set dev backup-key --value-file ./key.pem
+
+# Read the value from stdin
+cat ./key.pem | omnistrate-ctl secret set dev backup-key --value-stdin
 ```
 
 ### Options
 
 ```
-  -h, --help   help for set
+  -h, --help                help for set
+      --value-file string   Read the secret value from this file instead of the command line
+      --value-stdin         Read the secret value from stdin instead of the command line
 ```
 
 ### Options inherited from parent commands
