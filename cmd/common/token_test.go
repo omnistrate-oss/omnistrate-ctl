@@ -112,3 +112,49 @@ func isolateHome(t *testing.T) {
 	homedir.Reset()
 	t.Cleanup(homedir.Reset)
 }
+
+// An expired session whose refresh fails must not empty the config file; the
+// caller is told the session expired instead.
+func TestGetTokenWithLoginKeepsConfigWhenRefreshFails(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OMNISTRATE_API_KEY", "")
+
+	expired := makeJWT(time.Now().Add(-time.Hour).Unix())
+	assert.NoError(t, config.CreateOrUpdateAuthConfig(config.AuthConfig{Token: expired}))
+
+	origStdin := os.Stdin
+	r, w, err := os.Pipe()
+	assert.NoError(t, err)
+	defer func() {
+		os.Stdin = origStdin
+		r.Close()
+		w.Close()
+	}()
+	os.Stdin = r
+
+	token, err := GetTokenWithLogin()
+	assert.Empty(t, token)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "session expired")
+
+	stored, err := config.GetToken()
+	assert.NoError(t, err)
+	assert.Equal(t, expired, stored, "config must keep the stored token")
+}
+
+// When another omctl process already refreshed the shared config, a failed
+// refresh in this process must use the new token instead of discarding it.
+func TestStoredTokenIfRotated(t *testing.T) {
+	isolateHome(t)
+
+	old := makeJWT(time.Now().Add(-time.Hour).Unix())
+	fresh := makeJWT(time.Now().Add(time.Hour).Unix())
+	assert.NoError(t, config.CreateOrUpdateAuthConfig(config.AuthConfig{Token: fresh}))
+
+	got, ok := storedTokenIfRotated(old)
+	assert.True(t, ok)
+	assert.Equal(t, fresh, got)
+
+	_, ok = storedTokenIfRotated(fresh)
+	assert.False(t, ok, "unchanged token is not a rotation")
+}
