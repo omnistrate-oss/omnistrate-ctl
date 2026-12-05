@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -124,6 +125,19 @@ type workflowProgressEvent struct {
 	Time         string
 }
 
+// plainString is String without terminal styling, empty when there is no action.
+func (event workflowProgressEvent) plainString() string {
+	action := strings.TrimSpace(event.Action)
+	section := strings.TrimSpace(event.Section)
+	if action == "" {
+		return ""
+	}
+	if section != "" {
+		return fmt.Sprintf("%s: %s", section, action)
+	}
+	return action
+}
+
 func (event workflowProgressEvent) String() string {
 	action := strings.TrimSpace(event.Action)
 	section := strings.TrimSpace(event.Section)
@@ -146,6 +160,18 @@ func displayWorkflowResourceDataWithProgress(ctx context.Context, token, instanc
 	}
 
 	instance := searchRes.ResourceInstanceResults[0]
+
+	if !workflowProgressInteractive() {
+		return runPlainWorkflowProgress(
+			ctx,
+			os.Stdout,
+			func(fetchCtx context.Context) (workflowProgressSnapshot, error) {
+				return buildWorkflowProgressSnapshot(fetchCtx, token, instance.ServiceId, instance.ServiceEnvironmentId, instanceID, actionType)
+			},
+			workflowProgressPollInterval,
+		)
+	}
+
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
