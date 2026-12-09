@@ -22,9 +22,11 @@ target whose account disables automatic private artifact publication, or whose
 copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
 default).
 
-Manual sync requires a pinned release: --manual-sync=true needs --auto-upgrade=false.
+Manual sync never auto-upgrades: --manual-sync=true needs --auto-upgrade=false.
 While manual sync is stored, --auto-upgrade=true is rejected unless the same
-command passes --manual-sync=false.
+command passes --manual-sync=false. With --auto-upgrade=false and no READY
+release to pin, the selection stays empty: deployment cells keep public managed
+artifacts until a release you copy is READY.
 
 Requires the root, admin, or editor role.
 
