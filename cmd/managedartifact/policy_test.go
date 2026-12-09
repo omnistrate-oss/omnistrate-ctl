@@ -3,9 +3,11 @@ package managedartifact
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"testing"
 
@@ -14,7 +16,9 @@ import (
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 )
 
@@ -151,6 +155,115 @@ func TestPolicyUpdateDoesNotGateProviderOrFeatureAccess(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestPolicyManualSync(t *testing.T) {
+	t.Cleanup(homedir.Reset)
+	t.Setenv("HOME", t.TempDir())
+	homedir.Reset()
+	t.Setenv("OMNISTRATE_API_KEY", "")
+	t.Setenv("OMNISTRATE_RETRY_MAX", "0")
+	t.Setenv("OMNISTRATE_DRY_RUN", "true")
+	stored := model.ManagedArtifactReleasePolicy{
+		EnvironmentType: "PROD", CloudProvider: "aws", AutoUpgrade: true, EffectiveBundleVersion: "r0000020",
+	}
+	var updateBody map[string]json.RawMessage
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/2022-09-01-00/user" {
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]string{"id": "mock-user"}))
+			return
+		}
+		require.Equal(t, "/2022-09-01-00/managed-artifact/release-policy/PROD/aws", r.URL.Path)
+		if r.Method == http.MethodPut {
+			updateBody = nil
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&updateBody))
+			// Like the API, an omitted manualSync keeps the stored value.
+			if raw, ok := updateBody["manualSync"]; ok {
+				require.NoError(t, json.Unmarshal(raw, &stored.ManualSync))
+			}
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(stored))
+	}))
+	t.Cleanup(server.Close)
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	t.Setenv("OMNISTRATE_HOST", serverURL.Host)
+	t.Setenv("OMNISTRATE_HOST_SCHEME", serverURL.Scheme)
+	// An unsigned local fixture, never a live credential.
+	token := "mock." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + ".mock"
+	require.NoError(t, config.CreateOrUpdateAuthConfig(config.AuthConfig{Token: token}))
+
+	// Copy the real command's flags so the test exercises the registered --manual-sync flag.
+	newCommand := func(prototype *cobra.Command, output string, args ...string) *cobra.Command {
+		command := &cobra.Command{Use: prototype.Use, RunE: prototype.RunE, SilenceErrors: true, SilenceUsage: true}
+		prototype.Flags().VisitAll(func(flag *pflag.Flag) {
+			switch flag.Value.Type() {
+			case "string":
+				command.Flags().String(flag.Name, flag.DefValue, flag.Usage)
+			case "bool":
+				command.Flags().Bool(flag.Name, flag.DefValue == "true", flag.Usage)
+			}
+		})
+		command.Flags().String(common.OutputFlag, output, "Output format")
+		command.SetArgs(append([]string{"--environment-type", "prod", "--cloud-provider", "aws"}, args...))
+		return command
+	}
+	execute := func(t *testing.T, command *cobra.Command) string {
+		t.Helper()
+		reader, writer, err := os.Pipe()
+		require.NoError(t, err)
+		stdout := os.Stdout
+		os.Stdout = writer
+		captured := make(chan string)
+		go func() {
+			data, _ := io.ReadAll(reader)
+			captured <- string(data)
+		}()
+		utils.LastPrintedString = ""
+		runErr := command.ExecuteContext(t.Context())
+		os.Stdout = stdout
+		require.NoError(t, writer.Close())
+		require.NoError(t, runErr)
+		return <-captured
+	}
+	requireShownManualSync := func(t *testing.T, stdout string, want bool) {
+		t.Helper()
+		require.Contains(t, stdout, "manualSync")
+		var printed map[string]any
+		require.NoError(t, json.Unmarshal([]byte(utils.LastPrintedString), &printed))
+		require.Equal(t, want, printed["manualSync"])
+	}
+
+	for _, step := range []struct {
+		name    string
+		args    []string
+		sent    bool
+		enabled bool
+	}{
+		{name: "enable", args: []string{"--manual-sync=true"}, sent: true, enabled: true},
+		{name: "omitted keeps enabled", sent: false, enabled: true},
+		{name: "disable", args: []string{"--manual-sync=false"}, sent: true, enabled: false},
+		{name: "omitted keeps disabled", sent: false, enabled: false},
+		{name: "bare flag enables", args: []string{"--manual-sync"}, sent: true, enabled: true},
+	} {
+		for _, output := range []string{"json", "table", "text"} {
+			t.Run(step.name+"/"+output, func(t *testing.T) {
+				args := append([]string{"--auto-upgrade=true"}, step.args...)
+				stdout := execute(t, newCommand(policyUpdateCmd, output, args...))
+				raw, sent := updateBody["manualSync"]
+				require.Equal(t, step.sent, sent, "manualSync must be sent only when --manual-sync is set")
+				if step.sent {
+					require.JSONEq(t, strconv.FormatBool(step.enabled), string(raw))
+				}
+				require.JSONEq(t, "true", string(updateBody["autoUpgrade"]))
+				requireShownManualSync(t, stdout, step.enabled)
+
+				stdout = execute(t, newCommand(policyDescribeCmd, output))
+				requireShownManualSync(t, stdout, step.enabled)
+			})
+		}
+	}
 }
 
 func TestPolicyUpdateRejectsUnsupportedOutputBeforeAuthentication(t *testing.T) {

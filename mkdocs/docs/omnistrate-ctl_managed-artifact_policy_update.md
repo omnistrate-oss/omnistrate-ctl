@@ -4,7 +4,7 @@ Update a managed artifact release policy
 
 ### Synopsis
 
-Update automatic managed artifact release adoption for one Base Amenities environment and cloud provider.
+Update automatic managed artifact release adoption and private sync mode for one Base Amenities environment and cloud provider.
 
 Enabling auto-upgrade clears a stored release pin. Disabling auto-upgrade pins the
 release set by --preferred-bundle-version, or the current effective release if the
@@ -12,6 +12,15 @@ flag is omitted. Only a release whose private sync is READY can be pinned or
 rendered as effective; auto-upgrade follows the newest READY release. The CLI
 forwards the requested policy for every supported cloud provider and leaves
 authorization and readiness checks to the Omnistrate API.
+
+--manual-sync=true makes private managed artifact syncs for this environment and
+cloud provider MANUAL: the platform does not copy artifacts, and the customer
+populates their ECR from the sync's manual copy plan (for example with
+'managed-artifact sync copy') and then runs 'managed-artifact sync refresh-status'.
+This is the only setting that makes a sync MANUAL. With --manual-sync=false, a
+target whose account disables automatic private artifact publication, or whose
+copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
+default).
 
 Requires the root, admin, or editor role.
 
@@ -25,6 +34,8 @@ omnistrate-ctl managed-artifact policy update [flags]
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --preferred-bundle-version r0000020
 omnistrate-ctl managed-artifact policy update --environment-type dev --cloud-provider byoc-onprem --auto-upgrade=false --preferred-bundle-version r0000294
+omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=true
+omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=false
 ```
 
 ### Options
@@ -34,6 +45,7 @@ omnistrate-ctl managed-artifact policy update --environment-type dev --cloud-pro
       --cloud-provider string             Cloud provider (aws, azure, gcp, nebius, oci, or byoc-onprem) (required)
       --environment-type string           Environment type (dev, qa, staging, canary, prod, private, or global) (required)
   -h, --help                              help for update
+      --manual-sync                       Make private managed artifact syncs MANUAL (customer-populated from the manual copy plan); omit to keep the stored value
       --preferred-bundle-version string   READY release to pin when auto-upgrade is disabled
 ```
 
