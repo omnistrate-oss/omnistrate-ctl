@@ -48,11 +48,15 @@ target whose account disables automatic private artifact publication, or whose
 copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
 default).
 
+Manual sync requires a pinned release: --manual-sync=true needs --auto-upgrade=false.
+While manual sync is stored, --auto-upgrade=true is rejected unless the same
+command passes --manual-sync=false.
+
 Requires the root, admin, or editor role.`,
 	Example: `omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --preferred-bundle-version r0000020
 omnistrate-ctl managed-artifact policy update --environment-type dev --cloud-provider byoc-onprem --auto-upgrade=false --preferred-bundle-version r0000294
-omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=true
+omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --manual-sync=true
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=false`,
 	Args:         cobra.NoArgs,
 	RunE:         runPolicyUpdate,
@@ -67,7 +71,7 @@ func init() {
 	addPolicyScopeFlags(policyUpdateCmd)
 	policyUpdateCmd.Flags().Bool("auto-upgrade", false, "Automatically adopt the newest READY managed artifact release (required)")
 	policyUpdateCmd.Flags().String("preferred-bundle-version", "", "READY release to pin when auto-upgrade is disabled")
-	policyUpdateCmd.Flags().Bool("manual-sync", false, "Make private managed artifact syncs MANUAL (customer-populated from the manual copy plan); omit to keep the stored value")
+	policyUpdateCmd.Flags().Bool("manual-sync", false, "Make private managed artifact syncs MANUAL (customer-populated from the manual copy plan); requires --auto-upgrade=false; omit to keep the stored value")
 	_ = policyUpdateCmd.MarkFlagRequired("auto-upgrade")
 }
 
@@ -138,6 +142,11 @@ func runPolicyUpdate(cmd *cobra.Command, args []string) error {
 	if autoUpgrade && preferredBundleVersion != "" {
 		return fmt.Errorf("--preferred-bundle-version cannot be used when --auto-upgrade=true")
 	}
+	manualSync, _ := cmd.Flags().GetBool("manual-sync")
+	manualSyncSet := cmd.Flags().Changed("manual-sync")
+	if autoUpgrade && manualSyncSet && manualSync {
+		return fmt.Errorf("--manual-sync=true requires --auto-upgrade=false")
+	}
 	if output != common.OutputTypeJson && output != "table" && output != "text" {
 		return fmt.Errorf("unsupported output format: %s", output)
 	}
@@ -151,8 +160,7 @@ func runPolicyUpdate(cmd *cobra.Command, args []string) error {
 		PreferredBundleVersion: preferredBundleVersion,
 	}
 	// Send manualSync only when set so an omitted flag keeps the stored value.
-	if cmd.Flags().Changed("manual-sync") {
-		manualSync, _ := cmd.Flags().GetBool("manual-sync")
+	if manualSyncSet {
 		request.ManualSync = &manualSync
 	}
 	policy, err := dataaccess.UpdateManagedArtifactReleasePolicy(cmd.Context(), token, environmentType, cloudProvider, request)

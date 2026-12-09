@@ -178,6 +178,7 @@ func TestPolicyManualSync(t *testing.T) {
 		if r.Method == http.MethodPut {
 			updateBody = nil
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&updateBody))
+			require.NoError(t, json.Unmarshal(updateBody["autoUpgrade"], &stored.AutoUpgrade))
 			// Like the API, an omitted manualSync keeps the stored value.
 			if raw, ok := updateBody["manualSync"]; ok {
 				require.NoError(t, json.Unmarshal(raw, &stored.ManualSync))
@@ -249,20 +250,47 @@ func TestPolicyManualSync(t *testing.T) {
 	} {
 		for _, output := range []string{"json", "table", "text"} {
 			t.Run(step.name+"/"+output, func(t *testing.T) {
-				args := append([]string{"--auto-upgrade=true"}, step.args...)
+				args := append([]string{"--auto-upgrade=false"}, step.args...)
 				stdout := execute(t, newCommand(policyUpdateCmd, output, args...))
 				raw, sent := updateBody["manualSync"]
 				require.Equal(t, step.sent, sent, "manualSync must be sent only when --manual-sync is set")
 				if step.sent {
 					require.JSONEq(t, strconv.FormatBool(step.enabled), string(raw))
 				}
-				require.JSONEq(t, "true", string(updateBody["autoUpgrade"]))
+				require.JSONEq(t, "false", string(updateBody["autoUpgrade"]))
 				requireShownManualSync(t, stdout, step.enabled)
 
 				stdout = execute(t, newCommand(policyDescribeCmd, output))
 				requireShownManualSync(t, stdout, step.enabled)
 			})
 		}
+	}
+}
+
+func TestPolicyUpdateRejectsManualSyncWithAutoUpgrade(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("manual sync with auto-upgrade must be rejected before authentication or policy mutation")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	t.Setenv("OMNISTRATE_HOST", serverURL.Host)
+	t.Setenv("OMNISTRATE_HOST_SCHEME", serverURL.Scheme)
+	t.Setenv("OMNISTRATE_RETRY_MAX", "0")
+	t.Setenv("OMNISTRATE_API_KEY", "mock-api-key")
+
+	for _, manualSync := range []string{"--manual-sync=true", "--manual-sync"} {
+		t.Run(manualSync, func(t *testing.T) {
+			command := &cobra.Command{Use: "update", RunE: runPolicyUpdate, SilenceErrors: true, SilenceUsage: true}
+			addPolicyScopeFlags(command)
+			command.Flags().Bool("auto-upgrade", false, "Automatically adopt new releases")
+			command.Flags().String("preferred-bundle-version", "", "Release to pin")
+			command.Flags().Bool("manual-sync", false, "Make private managed artifact syncs MANUAL")
+			command.Flags().String(common.OutputFlag, "json", "Output format")
+			command.SetArgs([]string{"--environment-type", "dev", "--cloud-provider", "aws", "--auto-upgrade=true", manualSync})
+			require.EqualError(t, command.ExecuteContext(t.Context()), "--manual-sync=true requires --auto-upgrade=false")
+		})
 	}
 }
 

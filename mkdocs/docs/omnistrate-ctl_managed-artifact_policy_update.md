@@ -22,6 +22,10 @@ target whose account disables automatic private artifact publication, or whose
 copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
 default).
 
+Manual sync requires a pinned release: --manual-sync=true needs --auto-upgrade=false.
+While manual sync is stored, --auto-upgrade=true is rejected unless the same
+command passes --manual-sync=false.
+
 Requires the root, admin, or editor role.
 
 ```
@@ -34,7 +38,7 @@ omnistrate-ctl managed-artifact policy update [flags]
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --preferred-bundle-version r0000020
 omnistrate-ctl managed-artifact policy update --environment-type dev --cloud-provider byoc-onprem --auto-upgrade=false --preferred-bundle-version r0000294
-omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=true
+omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --manual-sync=true
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=false
 ```
 
@@ -45,7 +49,7 @@ omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-pr
       --cloud-provider string             Cloud provider (aws, azure, gcp, nebius, oci, or byoc-onprem) (required)
       --environment-type string           Environment type (dev, qa, staging, canary, prod, private, or global) (required)
   -h, --help                              help for update
-      --manual-sync                       Make private managed artifact syncs MANUAL (customer-populated from the manual copy plan); omit to keep the stored value
+      --manual-sync                       Make private managed artifact syncs MANUAL (customer-populated from the manual copy plan); requires --auto-upgrade=false; omit to keep the stored value
       --preferred-bundle-version string   READY release to pin when auto-upgrade is disabled
 ```
 
