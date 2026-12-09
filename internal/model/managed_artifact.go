@@ -9,6 +9,7 @@ type ManagedArtifactReleasePolicy struct {
 	ManualSync             bool   `json:"manualSync"`
 	PreferredBundleVersion string `json:"preferredBundleVersion,omitempty"`
 	EffectiveBundleVersion string `json:"effectiveBundleVersion,omitempty"`
+	UsesPublicArtifacts    bool   `json:"usesPublicArtifacts"`
 }
 
 // UpdateManagedArtifactReleasePolicyRequest updates release selection behavior.

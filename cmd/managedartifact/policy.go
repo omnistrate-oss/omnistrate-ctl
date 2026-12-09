@@ -19,8 +19,16 @@ var policyCmd = &cobra.Command{
 }
 
 var policyDescribeCmd = &cobra.Command{
-	Use:          "describe [flags]",
-	Short:        "Describe a managed artifact release policy",
+	Use:   "describe [flags]",
+	Short: "Describe a managed artifact release policy",
+	Long: `Describe the managed artifact release policy for one Base Amenities environment and cloud provider.
+
+usesPublicArtifacts is true when no release is pinned and no release is READY,
+so deployment cells use Omnistrate's public managed artifact repositories until
+a release becomes READY. With manual sync, a release becomes READY once you copy
+and verify it ('sync copy' or 'sync refresh-status'). A pinned release that is
+not READY is not replaced by public artifacts, so usesPublicArtifacts is false
+while a release is pinned.`,
 	Example:      "omnistrate-ctl managed-artifact policy describe --environment-type prod --cloud-provider aws",
 	Args:         cobra.NoArgs,
 	RunE:         runPolicyDescribe,

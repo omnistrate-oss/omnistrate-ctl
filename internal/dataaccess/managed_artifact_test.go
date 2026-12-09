@@ -15,6 +15,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDescribeManagedArtifactReleasePolicyUsesPublicArtifacts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"environmentType":     "PROD",
+			"cloudProvider":       "aws",
+			"autoUpgrade":         false,
+			"manualSync":          true,
+			"usesPublicArtifacts": true,
+		}))
+	}))
+	defer server.Close()
+	setManagedArtifactTestHost(t, server.URL)
+
+	result, err := DescribeManagedArtifactReleasePolicy(context.Background(), "test-token", "PROD", "aws")
+	require.NoError(t, err)
+	assert.True(t, result.UsesPublicArtifacts)
+	assert.Empty(t, result.EffectiveBundleVersion)
+}
+
 func TestDescribeManagedArtifactReleasePolicy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
