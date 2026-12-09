@@ -75,7 +75,7 @@ var syncRefreshStatusCmd = &cobra.Command{
 var syncReconcileCmd = &cobra.Command{
 	Use:          "reconcile [flags]",
 	Short:        "Run one platform push for a private managed artifact sync",
-	Long:         `Run one platform-managed copy and verification for a private MANUAL, FAILED, SKIPPED, or READY sync and its exact bundle version. Automatic private publication must not be explicitly disabled. MANUAL, FAILED, and SKIPPED enter IN_PROGRESS after dispatch, become READY on success, and restore their previous status on failure. READY remains READY throughout and is unchanged if the republish fails. IN_PROGRESS requests and READY requests with an active republish are rejected. This command never retries other syncs or versions in the background.`,
+	Long:         `Run one platform-managed copy and verification for a private MANUAL, FAILED, SKIPPED, or READY sync and its exact bundle version. Automatic private publication must not be explicitly disabled in the target account, and the Base Amenities release policy must not request manual sync (--manual-sync). MANUAL, FAILED, and SKIPPED enter IN_PROGRESS after dispatch, become READY on success, and restore their previous status on failure. READY remains READY throughout and is unchanged if the republish fails. IN_PROGRESS requests and READY requests with an active republish are rejected. This command never retries other syncs or versions in the background.`,
 	Example:      "omnistrate-ctl managed-artifact sync reconcile --id spabs-123",
 	Args:         cobra.NoArgs,
 	RunE:         runSyncReconcile,
