@@ -61,7 +61,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		regionIDPtr = &regionID
 	}
 
-	hostClusters, err := dataaccess.ListHostClusters(ctx, token, accountConfigIDPtr, regionIDPtr)
+	hostClusters, err := dataaccess.ListHostClusters(ctx, token, accountConfigIDPtr, regionIDPtr, false)
 	if err != nil {
 		utils.PrintError(err)
 		return err

@@ -49,7 +49,7 @@ func runDescribe(cmd *cobra.Command, args []string) error {
 
 	hostCluster, err := dataaccess.DescribeHostCluster(cmd.Context(), token, deploymentCellIdentifier)
 	if dataaccess.IsHostClusterNotFound(err) {
-		hostClusters, listErr := dataaccess.ListHostClusters(cmd.Context(), token, nil, nil)
+		hostClusters, listErr := dataaccess.ListHostClusters(cmd.Context(), token, nil, nil, true)
 		if listErr != nil {
 			return fmt.Errorf("failed to resolve deployment cell %s: %w", deploymentCellIdentifier, listErr)
 		}

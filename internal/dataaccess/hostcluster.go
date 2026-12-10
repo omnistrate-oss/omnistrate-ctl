@@ -80,7 +80,10 @@ func DescribeHostCluster(ctx context.Context, token string, hostClusterID string
 	return hostCluster, nil
 }
 
-func ListHostClusters(ctx context.Context, token string, accountConfigID *string, regionID *string) (*openapiclientfleet.ListHostClustersResult, error) {
+// ListHostClusters lists the deployment cells visible to the caller. The fleet
+// API leaves out provisioner cells unless includeProvisionerClusters is set, so
+// commands that look up a cell by ID must set it to find provisioner cells.
+func ListHostClusters(ctx context.Context, token string, accountConfigID *string, regionID *string, includeProvisionerClusters bool) (*openapiclientfleet.ListHostClustersResult, error) {
 	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
 	apiClient := getFleetClient()
 
@@ -91,6 +94,9 @@ func ListHostClusters(ctx context.Context, token string, accountConfigID *string
 	}
 	if regionID != nil {
 		req = req.RegionId(*regionID)
+	}
+	if includeProvisionerClusters {
+		req = req.IncludeProvisionerClusters(true)
 	}
 
 	var r *http.Response
