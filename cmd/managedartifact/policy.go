@@ -58,9 +58,12 @@ default).
 
 Manual sync never auto-upgrades: --manual-sync=true needs --auto-upgrade=false.
 While manual sync is stored, --auto-upgrade=true is rejected unless the same
-command passes --manual-sync=false. With --auto-upgrade=false and no READY
-release to pin, the selection stays empty: deployment cells keep public managed
-artifacts until a release you copy is READY.
+command passes --manual-sync=false. With manual sync, --auto-upgrade=false and
+no READY release to pin, the selection stays empty: deployment cells keep public
+managed artifacts until a release you copy is READY. Without manual sync, that
+case is rejected.
+--manual-sync applies to syncs claimed or created after the update. Existing
+MANUAL syncs stay MANUAL until reconciled ('managed-artifact sync reconcile').
 
 Requires the root, admin, or editor role.`,
 	Example: `omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true
