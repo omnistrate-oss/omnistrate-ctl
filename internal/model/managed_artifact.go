@@ -6,13 +6,17 @@ type ManagedArtifactReleasePolicy struct {
 	EnvironmentType        string `json:"environmentType"`
 	CloudProvider          string `json:"cloudProvider"`
 	AutoUpgrade            bool   `json:"autoUpgrade"`
+	ManualSync             bool   `json:"manualSync"`
 	PreferredBundleVersion string `json:"preferredBundleVersion,omitempty"`
 	EffectiveBundleVersion string `json:"effectiveBundleVersion,omitempty"`
+	UsesPublicArtifacts    bool   `json:"usesPublicArtifacts"`
 }
 
 // UpdateManagedArtifactReleasePolicyRequest updates release selection behavior.
+// A nil ManualSync is omitted so the API keeps the stored value.
 type UpdateManagedArtifactReleasePolicyRequest struct {
 	AutoUpgrade            bool   `json:"autoUpgrade"`
+	ManualSync             *bool  `json:"manualSync,omitempty"`
 	PreferredBundleVersion string `json:"preferredBundleVersion,omitempty"`
 }
 

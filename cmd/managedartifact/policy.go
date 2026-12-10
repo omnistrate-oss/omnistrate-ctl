@@ -19,8 +19,16 @@ var policyCmd = &cobra.Command{
 }
 
 var policyDescribeCmd = &cobra.Command{
-	Use:          "describe [flags]",
-	Short:        "Describe a managed artifact release policy",
+	Use:   "describe [flags]",
+	Short: "Describe a managed artifact release policy",
+	Long: `Describe the managed artifact release policy for one Base Amenities environment and cloud provider.
+
+usesPublicArtifacts is true when no release is pinned and no release is READY,
+so deployment cells use Omnistrate's public managed artifact repositories until
+a release becomes READY. With manual sync, a release becomes READY once you copy
+and verify it ('sync copy' or 'sync refresh-status'). A pinned release that is
+not READY is not replaced by public artifacts, so usesPublicArtifacts is false
+while a release is pinned.`,
 	Example:      "omnistrate-ctl managed-artifact policy describe --environment-type prod --cloud-provider aws",
 	Args:         cobra.NoArgs,
 	RunE:         runPolicyDescribe,
@@ -30,7 +38,7 @@ var policyDescribeCmd = &cobra.Command{
 var policyUpdateCmd = &cobra.Command{
 	Use:   "update [flags]",
 	Short: "Update a managed artifact release policy",
-	Long: `Update automatic managed artifact release adoption for one Base Amenities environment and cloud provider.
+	Long: `Update automatic managed artifact release adoption and private sync mode for one Base Amenities environment and cloud provider.
 
 Enabling auto-upgrade clears a stored release pin. Disabling auto-upgrade pins the
 release set by --preferred-bundle-version, or the current effective release if the
@@ -39,10 +47,30 @@ rendered as effective; auto-upgrade follows the newest READY release. The CLI
 forwards the requested policy for every supported cloud provider and leaves
 authorization and readiness checks to the Omnistrate API.
 
+--manual-sync=true makes private managed artifact syncs for this environment and
+cloud provider MANUAL: the platform does not copy artifacts, and the customer
+populates their ECR from the sync's manual copy plan (for example with
+'managed-artifact sync copy') and then runs 'managed-artifact sync refresh-status'.
+This is the only setting that makes a sync MANUAL. With --manual-sync=false, a
+target whose account disables automatic private artifact publication, or whose
+copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
+default).
+
+Manual sync never auto-upgrades: --manual-sync=true needs --auto-upgrade=false.
+While manual sync is stored, --auto-upgrade=true is rejected unless the same
+command passes --manual-sync=false. With manual sync, --auto-upgrade=false and
+no READY release to pin, the selection stays empty: deployment cells keep public
+managed artifacts until a release you copy is READY. Without manual sync, that
+case is rejected.
+--manual-sync applies to syncs claimed or created after the update. Existing
+MANUAL syncs stay MANUAL until reconciled ('managed-artifact sync reconcile').
+
 Requires the root, admin, or editor role.`,
 	Example: `omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true
 omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --preferred-bundle-version r0000020
-omnistrate-ctl managed-artifact policy update --environment-type dev --cloud-provider byoc-onprem --auto-upgrade=false --preferred-bundle-version r0000294`,
+omnistrate-ctl managed-artifact policy update --environment-type dev --cloud-provider byoc-onprem --auto-upgrade=false --preferred-bundle-version r0000294
+omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=false --manual-sync=true
+omnistrate-ctl managed-artifact policy update --environment-type prod --cloud-provider aws --auto-upgrade=true --manual-sync=false`,
 	Args:         cobra.NoArgs,
 	RunE:         runPolicyUpdate,
 	SilenceUsage: true,
@@ -56,6 +84,7 @@ func init() {
 	addPolicyScopeFlags(policyUpdateCmd)
 	policyUpdateCmd.Flags().Bool("auto-upgrade", false, "Automatically adopt the newest READY managed artifact release (required)")
 	policyUpdateCmd.Flags().String("preferred-bundle-version", "", "READY release to pin when auto-upgrade is disabled")
+	policyUpdateCmd.Flags().Bool("manual-sync", false, "Make private managed artifact syncs MANUAL (customer-populated from the manual copy plan); requires --auto-upgrade=false; omit to keep the stored value")
 	_ = policyUpdateCmd.MarkFlagRequired("auto-upgrade")
 }
 
@@ -126,6 +155,11 @@ func runPolicyUpdate(cmd *cobra.Command, args []string) error {
 	if autoUpgrade && preferredBundleVersion != "" {
 		return fmt.Errorf("--preferred-bundle-version cannot be used when --auto-upgrade=true")
 	}
+	manualSync, _ := cmd.Flags().GetBool("manual-sync")
+	manualSyncSet := cmd.Flags().Changed("manual-sync")
+	if autoUpgrade && manualSyncSet && manualSync {
+		return fmt.Errorf("--manual-sync=true requires --auto-upgrade=false")
+	}
 	if output != common.OutputTypeJson && output != "table" && output != "text" {
 		return fmt.Errorf("unsupported output format: %s", output)
 	}
@@ -134,10 +168,15 @@ func runPolicyUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get user token: %w", err)
 	}
-	policy, err := dataaccess.UpdateManagedArtifactReleasePolicy(cmd.Context(), token, environmentType, cloudProvider, model.UpdateManagedArtifactReleasePolicyRequest{
+	request := model.UpdateManagedArtifactReleasePolicyRequest{
 		AutoUpgrade:            autoUpgrade,
 		PreferredBundleVersion: preferredBundleVersion,
-	})
+	}
+	// Send manualSync only when set so an omitted flag keeps the stored value.
+	if manualSyncSet {
+		request.ManualSync = &manualSync
+	}
+	policy, err := dataaccess.UpdateManagedArtifactReleasePolicy(cmd.Context(), token, environmentType, cloudProvider, request)
 	if err != nil {
 		return fmt.Errorf("failed to update managed artifact release policy: %w", err)
 	}
