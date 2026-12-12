@@ -18,6 +18,7 @@ import (
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/auth/revoke"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/build"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/cost"
+	"github.com/omnistrate-oss/omnistrate-ctl/cmd/customapidomain"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/customer"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/customnetwork"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/deploy"
@@ -136,6 +137,7 @@ func init() {
 	RootCmd.AddCommand(alarms.Cmd)
 	RootCmd.AddCommand(docs.Cmd)
 	RootCmd.AddCommand(domain.Cmd)
+	RootCmd.AddCommand(customapidomain.Cmd)
 	RootCmd.AddCommand(upgrade.Cmd)
 	RootCmd.AddCommand(helm.Cmd)
 	RootCmd.AddCommand(instance.Cmd)
