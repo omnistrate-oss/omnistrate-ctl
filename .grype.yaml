@@ -1,0 +1,52 @@
+# Grype configuration for the image scan in .github/workflows/grype-scan.yml.
+# Grype reads this file from the repository root automatically.
+#
+# Keep every ignore rule narrow: exact CVE, package name and package version, plus the
+# reason. Pinning the version means a new package release stops matching the rule, so the
+# scan fails again and someone re-checks the finding instead of it staying hidden.
+ignore:
+  # BusyBox 1.38.0 in alpine:latest. All three are denial-of-service bugs that need an
+  # attacker-supplied awk script (CVE-2026-38753) or shell input to ash (CVE-2026-38754,
+  # CVE-2026-38755). The CLI image runs omnistrate-ctl as its entrypoint and never feeds
+  # untrusted input to busybox awk or ash. The CNA scores are 2.9-5.1 (medium/low); only
+  # the older CISA-ADP 7.5 score makes Grype report them as High.
+  # Grype matches these through NVD CPE data, not Alpine's security database, and Alpine
+  # has not shipped a fixed busybox yet: https://gitlab.alpinelinux.org/alpine/aports/-/work_items/18557
+  # busybox cannot be removed from the image: alpine-baselayout, ca-certificates and any
+  # /bin/sh provider depend on it, and the docs tell users to run `--entrypoint /bin/sh`.
+  - vulnerability: CVE-2026-38753
+    package:
+      name: busybox
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38753
+    package:
+      name: busybox-binsh
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38753
+    package:
+      name: ssl_client
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38754
+    package:
+      name: busybox
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38754
+    package:
+      name: busybox-binsh
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38754
+    package:
+      name: ssl_client
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38755
+    package:
+      name: busybox
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38755
+    package:
+      name: busybox-binsh
+      version: 1.38.0-r9
+  - vulnerability: CVE-2026-38755
+    package:
+      name: ssl_client
+      version: 1.38.0-r9
