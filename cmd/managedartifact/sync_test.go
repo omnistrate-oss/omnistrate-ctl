@@ -214,3 +214,59 @@ func TestManagedArtifactSyncSummarySupportsLegacyAndPublicDestinations(t *testin
 		})
 	}
 }
+
+func TestSyncCopyAcceptsManualAndFailedSyncsWithCopyPlan(t *testing.T) {
+	t.Cleanup(homedir.Reset)
+	t.Setenv("HOME", t.TempDir())
+	homedir.Reset()
+	t.Setenv("OMNISTRATE_API_KEY", "")
+	t.Setenv("OMNISTRATE_RETRY_MAX", "0")
+	var record model.ManagedArtifactSync
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/2022-09-01-00/user":
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]string{"id": "mock-user"}))
+		case "/2022-09-01-00/managed-artifact/syncs/spabs-1":
+			require.NoError(t, json.NewEncoder(w).Encode(record))
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	t.Setenv("OMNISTRATE_HOST", serverURL.Host)
+	t.Setenv("OMNISTRATE_HOST_SCHEME", serverURL.Scheme)
+	// An unsigned local fixture, never a real credential or live authentication.
+	token := "mock." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + ".mock"
+	require.NoError(t, config.CreateOrUpdateAuthConfig(config.AuthConfig{Token: token}))
+
+	// The plan's destination is invalid, so an accepted sync stops at plan
+	// validation before any registry or AWS access.
+	invalidPlan := &model.ManagedArtifactManualCopyPlan{DestinationRegistry: "not-an-ecr-registry", DestinationRegion: "us-west-2"}
+	for _, tc := range []struct {
+		status  string
+		plan    *model.ManagedArtifactManualCopyPlan
+		wantErr string
+	}{
+		{status: "MANUAL", plan: invalidPlan, wantErr: "failed to copy managed artifacts"},
+		{status: "FAILED", plan: invalidPlan, wantErr: "failed to copy managed artifacts"},
+		{status: "FAILED", wantErr: "is not ready for manual copy"},
+		{status: "PENDING", plan: invalidPlan, wantErr: "is not ready for manual copy"},
+		{status: "READY", plan: invalidPlan, wantErr: "is not ready for manual copy"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			record = model.ManagedArtifactSync{ID: "spabs-1", RegistryType: "PRIVATE_ECR", BundleVersion: "r0000020", Status: tc.status, ManualCopyPlan: tc.plan}
+			command := &cobra.Command{Use: syncCopyCmd.Use, RunE: syncCopyCmd.RunE, SilenceErrors: true, SilenceUsage: true}
+			for _, name := range []string{"id", "aws-profile", "vetter", "signer"} {
+				command.Flags().String(name, "", "")
+			}
+			command.Flags().String(common.OutputFlag, "json", "Output format")
+			command.SetArgs([]string{"--id", "spabs-1"})
+
+			require.ErrorContains(t, command.ExecuteContext(t.Context()), tc.wantErr)
+		})
+	}
+}
