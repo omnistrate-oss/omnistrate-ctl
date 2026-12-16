@@ -205,7 +205,7 @@ func TestKustomizeEscReturnsToDag(t *testing.T) {
 	require.True(t, ok)
 }
 
-const testKustomizeRenderEventMessage = `{"action":"GenerateKustomizeCRDs","kustomizeCRDsTemplate":"apiVersion: v1\nkind: Secret\nmetadata:\n  name: db-creds\nstringData:\n  password: hunter2\n"}`
+const testKustomizeRenderEventMessage = `{"action":"GenerateKustomizeCRDs","actionStatus":"Completed","kustomizeCRDsTemplate":["apiVersion: v1\nkind: Secret\nmetadata:\n  name: db-creds\nstringData:\n  password: hunter2\n","apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n"]}`
 
 func newTestKustomizeWfModel() kustomizeDetailModel {
 	node := PlanDAGNode{ID: "r-kustomize", Key: "web", Name: "web", Type: "Kustomize"}
@@ -277,8 +277,9 @@ func TestKustomizeWorkflowEventModalShowsEventAsIs(t *testing.T) {
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updated.(kustomizeDetailModel)
 	require.NotEmpty(t, m.wfErrors.modalText)
-	require.Contains(t, m.wfErrors.modalText, "kustomizeCRDsTemplate")
-	require.Contains(t, m.wfErrors.modalText, "db-creds")
+	require.Contains(t, m.wfErrors.modalText, "Rendered manifests:")
+	require.Contains(t, m.wfErrors.modalText, "kind: Secret\nmetadata:\n  name: db-creds")
+	require.Contains(t, m.wfErrors.modalText, "password: hunter2")
 
 	// Tab switching is ignored while the pop-up is open.
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})

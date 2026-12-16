@@ -1050,12 +1050,45 @@ func formatEventDetail(evt *dataaccess.DebugEvent) string {
 	// Try to pretty-print as JSON
 	var parsed interface{}
 	if err := json.Unmarshal([]byte(evt.Message), &parsed); err == nil {
+		manifests, ok := extractKustomizeManifests(parsed)
 		pretty, err := json.MarshalIndent(parsed, "", "  ")
 		if err == nil {
-			return fmt.Sprintf("Time:  %s\nType:  %s\n\n%s", evt.EventTime, evt.EventType, string(pretty))
+			text := fmt.Sprintf("Time:  %s\nType:  %s\n\n%s", evt.EventTime, evt.EventType, string(pretty))
+			if ok {
+				text += "\n\nRendered manifests:\n\n" + strings.Join(manifests, "\n---\n")
+			}
+			return text
 		}
 	}
 	return fmt.Sprintf("Time:  %s\nType:  %s\n\n%s", evt.EventTime, evt.EventType, evt.Message)
+}
+
+// kustomizeManifestsKey is the event metadata field that carries a Kustomize render's manifests.
+const kustomizeManifestsKey = "kustomizeCRDsTemplate"
+
+// extractKustomizeManifests removes the Kustomize rendered manifests from a parsed event message
+// and returns them, so they can be printed as YAML instead of escaped JSON strings.
+// It returns false, and leaves the message unchanged, when the field is missing or is not a
+// list of strings.
+func extractKustomizeManifests(parsed interface{}) ([]string, bool) {
+	obj, ok := parsed.(map[string]interface{})
+	if !ok {
+		return nil, false
+	}
+	raw, ok := obj[kustomizeManifestsKey].([]interface{})
+	if !ok || len(raw) == 0 {
+		return nil, false
+	}
+	manifests := make([]string, 0, len(raw))
+	for _, item := range raw {
+		manifest, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		manifests = append(manifests, strings.TrimRight(manifest, "\n"))
+	}
+	delete(obj, kustomizeManifestsKey)
+	return manifests, true
 }
 
 // extractEventAction returns the action name from a JSON event message, or a fallback.
