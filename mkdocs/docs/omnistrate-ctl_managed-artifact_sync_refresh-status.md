@@ -1,10 +1,10 @@
 ## omnistrate-ctl managed-artifact sync refresh-status
 
-Verify a customer-populated MANUAL sync destination
+Verify a customer-populated MANUAL or FAILED sync destination
 
 ### Synopsis
 
-Refresh the status of one private MANUAL sync after the customer copies its artifacts. The control plane only verifies the existing destination and never starts a platform copy. A complete destination transitions to READY; an incomplete destination remains MANUAL with per-artifact results. Requests for any other status are rejected.
+Refresh the status of one private MANUAL or FAILED sync after the customer copies its artifacts. The control plane only verifies the existing destination and never starts a platform copy. A complete destination transitions to READY; an incomplete destination keeps its status with per-artifact results, and a FAILED sync also keeps its recorded failure. Requests for any other status are rejected.
 
 ```
 omnistrate-ctl managed-artifact sync refresh-status [flags]
@@ -20,7 +20,7 @@ omnistrate-ctl managed-artifact sync refresh-status --id spabs-123
 
 ```
   -h, --help        help for refresh-status
-      --id string   Private MANUAL sync ID (spabs-*) (required)
+      --id string   Private MANUAL or FAILED sync ID (spabs-*) (required)
 ```
 
 ### Options inherited from parent commands
