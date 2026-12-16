@@ -12,6 +12,7 @@ import (
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/agent"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/alarms"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/audit"
+	"github.com/omnistrate-oss/omnistrate-ctl/cmd/auth"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/auth/login"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/auth/logout"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/auth/refresh"
@@ -124,6 +125,7 @@ func init() {
 	RootCmd.AddCommand(logout.LogoutCmd)
 	RootCmd.AddCommand(refresh.RefreshCmd)
 	RootCmd.AddCommand(revoke.RevokeTokenCmd)
+	RootCmd.AddCommand(auth.Cmd)
 
 	RootCmd.AddCommand(build.BuildCmd)
 	RootCmd.AddCommand(build.BuildFromRepoCmd)
