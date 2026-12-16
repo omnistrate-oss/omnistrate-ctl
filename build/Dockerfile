@@ -5,6 +5,11 @@ FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 RUN apk add --no-cache git
 
+# The distroless runtime executes as UID/GID 65532. Prepare its writable home in the
+# build stage because the final image has no shell to create it.
+RUN mkdir -p /runtime/omnistrate && \
+    chown 65532:65532 /runtime/omnistrate
+
 WORKDIR /go/src/ctl
 
 ARG TARGETOS
@@ -43,16 +48,18 @@ RUN --mount=type=bind,source=.,target=/go/src/ctl,rw \
       github.com/omnistrate-oss/omnistrate-ctl
 
 ## Deploy
-FROM alpine:latest AS app
+# Distroless has no shell, busybox or package manager, so OS package CVEs (such as the
+# busybox ones that kept failing the Grype scan on alpine) do not apply. It ships the CA
+# certificates the CLI needs for HTTPS.
+FROM gcr.io/distroless/static-debian13 AS app
 
-# The published alpine:latest image is rebuilt less often than the Alpine package
-# repository is updated, so its preinstalled packages can carry already-fixed CVEs — the
-# OpenSSL libraries that apk-tools links against are the usual offenders. Upgrading before
-# installing pulls those forward to whatever the repository currently ships, which keeps
-# the image clean as new advisories land rather than only at the next base-image rebuild.
-# Require the Alpine package that fixes CVE-2026-85091, while allowing future patches.
-RUN apk --no-cache upgrade && apk add --no-cache ca-certificates jq 'zlib>=1.3.2-r1'
-
+COPY --from=builder --chown=65532:65532 /runtime/omnistrate /omnistrate
 COPY --from=builder /out/omnistrate-ctl /usr/local/bin/omnistrate-ctl
+
+# The CLI keeps its config in $HOME/.omnistrate, so mounting /omnistrate persists logins.
+ENV HOME=/omnistrate \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+
+USER 65532:65532
 WORKDIR /omnistrate
 ENTRYPOINT [ "/usr/local/bin/omnistrate-ctl" ]

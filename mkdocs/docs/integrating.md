@@ -42,13 +42,9 @@ omnistrate-ctl is packaged and released in a container image that can be used to
 docker run -t ghcr.io/omnistrate-oss/omnistrate-ctl:latest
 ```
 
-To log into the container and execute a series of commands, run the following command:
+The image uses a shell-free distroless runtime and runs as the non-root user `65532:65532`. Pass CLI arguments directly to `docker run`; the image has no shell or `jq`.
 
-```
-docker run -it --entrypoint /bin/sh -t ghcr.io/omnistrate-oss/omnistrate-ctl:latest
-```
-
-To persist the credentials across multiple container runs, run the following command
+To persist the credentials across multiple container runs, mount a directory writable by UID 65532 at `/omnistrate`:
 
 ```
 docker run -it -v ~/omnistrate-ctl:/omnistrate/ -t ghcr.io/omnistrate-oss/omnistrate-ctl:latest
