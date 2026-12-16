@@ -47,6 +47,7 @@ omnistrate-ctl [flags]
 * [omnistrate-ctl agent](omnistrate-ctl_agent.md)	 - Manage AI agent configurations and skills
 * [omnistrate-ctl alarms](omnistrate-ctl_alarms.md)	 - Manage alarms and notification channels
 * [omnistrate-ctl audit](omnistrate-ctl_audit.md)	 - Audit events and logging management
+* [omnistrate-ctl auth](omnistrate-ctl_auth.md)	 - Inspect authentication state
 * [omnistrate-ctl build](omnistrate-ctl_build.md)	 - Build Services from image, compose spec or service plan spec
 * [omnistrate-ctl build-from-repo](omnistrate-ctl_build-from-repo.md)	 - Build Service from Git Repository
 * [omnistrate-ctl cost](omnistrate-ctl_cost.md)	 - Manage cost analytics for your services
