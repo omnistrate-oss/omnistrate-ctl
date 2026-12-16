@@ -23,12 +23,14 @@ var policyDescribeCmd = &cobra.Command{
 	Short: "Describe a managed artifact release policy",
 	Long: `Describe the managed artifact release policy for one Base Amenities environment and cloud provider.
 
-usesPublicArtifacts is true when no release is pinned and no release is READY,
-so deployment cells use Omnistrate's public managed artifact repositories until
-a release becomes READY. With manual sync, a release becomes READY once you copy
-and verify it ('sync copy' or 'sync refresh-status'). A pinned release that is
-not READY is not replaced by public artifacts, so usesPublicArtifacts is false
-while a release is pinned.`,
+effectiveBundleVersion is the release host clusters restart onto:
+  - the pinned release, when one is pinned;
+  - otherwise the newest release READY for the organization;
+  - while no release is READY, the newest published release, pulled from
+    Omnistrate's public managed artifact repositories (usesPublicArtifacts is
+    true).
+With manual sync, a release becomes READY once you copy and verify it ('sync copy'
+or 'sync refresh-status'). usesPublicArtifacts is false while a release is pinned.`,
 	Example:      "omnistrate-ctl managed-artifact policy describe --environment-type prod --cloud-provider aws",
 	Args:         cobra.NoArgs,
 	RunE:         runPolicyDescribe,
@@ -40,10 +42,11 @@ var policyUpdateCmd = &cobra.Command{
 	Short: "Update a managed artifact release policy",
 	Long: `Update automatic managed artifact release adoption and private sync mode for one Base Amenities environment and cloud provider.
 
-Enabling auto-upgrade clears a stored release pin. Disabling auto-upgrade pins the
-release set by --preferred-bundle-version, or the current effective release if the
-flag is omitted. Only a release whose private sync is READY can be pinned or
-rendered as effective; auto-upgrade follows the newest READY release. The CLI
+Enabling auto-upgrade clears a stored release pin; the template then follows the
+newest READY release. Disabling auto-upgrade pins the release set by
+--preferred-bundle-version; if the flag is omitted, it keeps the stored pin or pins
+the newest READY release. Only a release that is READY for the organization can be
+pinned. The output shows the pinned release as effectiveBundleVersion. The CLI
 forwards the requested policy for every supported cloud provider and leaves
 authorization and readiness checks to the Omnistrate API.
 
@@ -56,12 +59,12 @@ target whose account disables automatic private artifact publication, or whose
 copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
 default).
 
-Manual sync never auto-upgrades: --manual-sync=true needs --auto-upgrade=false.
-While manual sync is stored, --auto-upgrade=true is rejected unless the same
-command passes --manual-sync=false. With manual sync, --auto-upgrade=false and
-no READY release to pin, the selection stays empty: deployment cells keep public
-managed artifacts until a release you copy is READY. Without manual sync, that
-case is rejected.
+Manual sync cannot be combined with auto-upgrade: --manual-sync=true needs
+--auto-upgrade=false. While manual sync is stored, --auto-upgrade=true is rejected
+unless the same command passes --manual-sync=false. With manual sync,
+--auto-upgrade=false and no READY release to pin, the template stays unpinned: host
+clusters use the newest published release from public managed artifacts until a
+release you copy is READY. Without manual sync, that case is rejected.
 --manual-sync applies to syncs claimed or created after the update. Existing
 MANUAL syncs stay MANUAL until reconciled ('managed-artifact sync reconcile').
 
