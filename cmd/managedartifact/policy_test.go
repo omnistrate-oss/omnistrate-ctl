@@ -60,11 +60,9 @@ func TestPolicyUpdateDoesNotGateProviderOrFeatureAccess(t *testing.T) {
 		currentPolicy = model.ManagedArtifactReleasePolicy{
 			AutoUpgrade: request.AutoUpgrade, EffectiveBundleVersion: "r0000295",
 		}
-		if !request.AutoUpgrade {
-			if request.PreferredBundleVersion != "" {
-				currentPolicy.EffectiveBundleVersion = request.PreferredBundleVersion
-			}
-			currentPolicy.PreferredBundleVersion = currentPolicy.EffectiveBundleVersion
+		// The API reports a pin as effectiveBundleVersion.
+		if !request.AutoUpgrade && request.PreferredBundleVersion != "" {
+			currentPolicy.EffectiveBundleVersion = request.PreferredBundleVersion
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(currentPolicy))
 	}))
@@ -150,7 +148,6 @@ func TestPolicyUpdateDoesNotGateProviderOrFeatureAccess(t *testing.T) {
 				policy, err := dataaccess.DescribeManagedArtifactReleasePolicy(t.Context(), token, "GLOBAL", "byoc-onprem")
 				require.NoError(t, err)
 				require.Equal(t, step.autoUpgrade, policy.AutoUpgrade)
-				require.Equal(t, step.version, policy.PreferredBundleVersion)
 				require.Equal(t, step.effective, policy.EffectiveBundleVersion)
 			})
 		}
