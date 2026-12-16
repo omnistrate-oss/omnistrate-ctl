@@ -1,9 +1,12 @@
 package instance
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
+	"gopkg.in/yaml.v3"
 )
 
 // workflowErrorsState holds the scroll and selection state for the workflow events tab.
@@ -1068,6 +1072,7 @@ const kustomizeManifestsKey = "kustomizeCRDsTemplate"
 
 // extractKustomizeManifests removes the Kustomize rendered manifests from a parsed event message
 // and returns them, so they can be printed as YAML instead of escaped JSON strings.
+// Values of Secret data and stringData are redacted.
 // It returns false, and leaves the message unchanged, when the field is missing or is not a
 // list of strings.
 func extractKustomizeManifests(parsed interface{}) ([]string, bool) {
@@ -1085,10 +1090,87 @@ func extractKustomizeManifests(parsed interface{}) ([]string, bool) {
 		if !ok {
 			return nil, false
 		}
-		manifests = append(manifests, strings.TrimRight(manifest, "\n"))
+		manifests = append(manifests, strings.TrimRight(redactSecretManifest(manifest), "\n"))
 	}
 	delete(obj, kustomizeManifestsKey)
 	return manifests, true
+}
+
+const (
+	redactedSecretValue       = "<redacted>"
+	unparseableManifestNotice = "# manifest hidden: it could not be parsed to redact Secret values"
+)
+
+// redactSecretManifest replaces the values under data and stringData of every Secret
+// in a YAML manifest (one or more documents) with redactedSecretValue. Manifests with
+// no Secret are returned unchanged. A manifest that cannot be parsed is hidden, so a
+// Secret is never shown in plain text.
+func redactSecretManifest(manifest string) string {
+	decoder := yaml.NewDecoder(strings.NewReader(manifest))
+	var docs []*yaml.Node
+	redacted := false
+	for {
+		var doc yaml.Node
+		if err := decoder.Decode(&doc); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return unparseableManifestNotice
+		}
+		if redactSecretNode(&doc) {
+			redacted = true
+		}
+		docs = append(docs, &doc)
+	}
+	if !redacted {
+		return manifest
+	}
+
+	var buf bytes.Buffer
+	encoder := yaml.NewEncoder(&buf)
+	encoder.SetIndent(2)
+	for _, doc := range docs {
+		if err := encoder.Encode(doc); err != nil {
+			return unparseableManifestNotice
+		}
+	}
+	if err := encoder.Close(); err != nil {
+		return unparseableManifestNotice
+	}
+	return buf.String()
+}
+
+// redactSecretNode redacts data and stringData values in place when the document is a Secret.
+func redactSecretNode(doc *yaml.Node) bool {
+	root := doc
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	if root.Kind != yaml.MappingNode || mappingValue(root, "kind") == nil || mappingValue(root, "kind").Value != "Secret" {
+		return false
+	}
+	redacted := false
+	for _, field := range []string{"data", "stringData"} {
+		values := mappingValue(root, field)
+		if values == nil || values.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 1; i < len(values.Content); i += 2 {
+			values.Content[i] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: redactedSecretValue}
+			redacted = true
+		}
+	}
+	return redacted
+}
+
+// mappingValue returns the value node for key in a YAML mapping node, or nil.
+func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // extractEventAction returns the action name from a JSON event message, or a fallback.

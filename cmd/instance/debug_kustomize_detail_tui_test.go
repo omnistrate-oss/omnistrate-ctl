@@ -279,7 +279,8 @@ func TestKustomizeWorkflowEventModalShowsEventAsIs(t *testing.T) {
 	require.NotEmpty(t, m.wfErrors.modalText)
 	require.Contains(t, m.wfErrors.modalText, "Rendered manifests:")
 	require.Contains(t, m.wfErrors.modalText, "kind: Secret\nmetadata:\n  name: db-creds")
-	require.Contains(t, m.wfErrors.modalText, "password: hunter2")
+	require.Contains(t, m.wfErrors.modalText, "password: <redacted>")
+	require.NotContains(t, m.wfErrors.modalText, "hunter2")
 
 	// Tab switching is ignored while the pop-up is open.
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
