@@ -284,3 +284,18 @@ func TestCleanupArgsAndFlags_ResetsChanged(t *testing.T) {
 		assert.False(t, f.Changed, "flag %s should not be marked Changed after cleanup", f.Name)
 	})
 }
+
+func TestTokenExpiry(t *testing.T) {
+	exp := time.Now().Add(time.Hour).Truncate(time.Second)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, exp.Unix())))
+
+	got, ok := TokenExpiry("h." + payload + ".s")
+	assert.True(t, ok)
+	assert.True(t, exp.Equal(got))
+
+	_, ok = TokenExpiry("not-a-jwt")
+	assert.False(t, ok)
+
+	_, ok = TokenExpiry("h." + base64.RawURLEncoding.EncodeToString([]byte(`{}`)) + ".s")
+	assert.False(t, ok)
+}
