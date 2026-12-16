@@ -169,8 +169,6 @@ func TestPrintAccountNotVerifiedWarning(t *testing.T) {
 				"WARNING! Account test-aws (ID: 123456789012)",
 				"For AWS CloudFormation users:",
 				"Create your CloudFormation Stack using the template at: https://example.com/template.yml",
-				"For AWS Terraform users:",
-				"Execute the Terraform scripts",
 			},
 		},
 		{

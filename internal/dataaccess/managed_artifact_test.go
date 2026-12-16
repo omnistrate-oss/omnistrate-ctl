@@ -3,6 +3,7 @@ package dataaccess
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDescribeManagedArtifactReleasePolicyUsesPublicArtifacts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"environmentType":        "PROD",
+			"cloudProvider":          "aws",
+			"autoUpgrade":            false,
+			"manualSync":             true,
+			"effectiveBundleVersion": "r0000021",
+			"usesPublicArtifacts":    true,
+		}))
+	}))
+	defer server.Close()
+	setManagedArtifactTestHost(t, server.URL)
+
+	result, err := DescribeManagedArtifactReleasePolicy(context.Background(), "test-token", "PROD", "aws")
+	require.NoError(t, err)
+	assert.True(t, result.UsesPublicArtifacts)
+	assert.Equal(t, "r0000021", result.EffectiveBundleVersion, "the newest published release, pulled from public artifacts")
+}
+
 func TestDescribeManagedArtifactReleasePolicy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
@@ -24,6 +46,7 @@ func TestDescribeManagedArtifactReleasePolicy(t *testing.T) {
 			"environmentType":        "PROD",
 			"cloudProvider":          "aws",
 			"autoUpgrade":            true,
+			"manualSync":             true,
 			"effectiveBundleVersion": "r0000020",
 		}))
 	}))
@@ -35,7 +58,34 @@ func TestDescribeManagedArtifactReleasePolicy(t *testing.T) {
 	assert.Equal(t, "PROD", result.EnvironmentType)
 	assert.Equal(t, "aws", result.CloudProvider)
 	assert.True(t, result.AutoUpgrade)
+	assert.True(t, result.ManualSync)
 	assert.Equal(t, "r0000020", result.EffectiveBundleVersion)
+}
+
+func TestDescribeManagedArtifactReleasePolicyShowsPinAsEffectiveOnly(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"environmentType":        "PROD",
+			"cloudProvider":          "aws",
+			"autoUpgrade":            false,
+			"manualSync":             false,
+			"preferredBundleVersion": "r0000020",
+			"effectiveBundleVersion": "r0000020",
+			"usesPublicArtifacts":    false,
+		}))
+	}))
+	defer server.Close()
+	setManagedArtifactTestHost(t, server.URL)
+
+	result, err := DescribeManagedArtifactReleasePolicy(context.Background(), "test-token", "PROD", "aws")
+	require.NoError(t, err)
+	assert.Equal(t, "r0000020", result.EffectiveBundleVersion)
+
+	output, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(output), "preferredBundleVersion",
+		"the API deprecates preferredBundleVersion in responses; effectiveBundleVersion reports the pin")
 }
 
 func TestListManagedArtifactReleasesSendsFilters(t *testing.T) {
@@ -123,6 +173,39 @@ func TestUpdateManagedArtifactReleasePolicySendsRequest(t *testing.T) {
 	assert.False(t, capturedBody.AutoUpgrade)
 	assert.Equal(t, "r0000020", capturedBody.PreferredBundleVersion)
 	assert.Equal(t, "r0000020", result.EffectiveBundleVersion)
+}
+
+func TestUpdateManagedArtifactReleasePolicyManualSync(t *testing.T) {
+	enabled, disabled := true, false
+	for _, tt := range []struct {
+		name       string
+		manualSync *bool
+		wantBody   string
+	}{
+		{name: "omitted keeps stored value", wantBody: `{"autoUpgrade":true}`},
+		{name: "enable", manualSync: &enabled, wantBody: `{"autoUpgrade":true,"manualSync":true}`},
+		{name: "disable", manualSync: &disabled, wantBody: `{"autoUpgrade":true,"manualSync":false}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var capturedBody []byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPut, r.Method)
+				var err error
+				capturedBody, err = io.ReadAll(r.Body)
+				require.NoError(t, err)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"environmentType":"PROD","cloudProvider":"aws","autoUpgrade":true,"manualSync":true}`))
+			}))
+			t.Cleanup(server.Close)
+			setManagedArtifactTestHost(t, server.URL)
+
+			result, err := UpdateManagedArtifactReleasePolicy(t.Context(), "test-token", "PROD", "aws",
+				model.UpdateManagedArtifactReleasePolicyRequest{AutoUpgrade: true, ManualSync: tt.manualSync})
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.wantBody, string(capturedBody))
+			assert.True(t, result.ManualSync)
+		})
+	}
 }
 
 func TestDescribeManagedArtifactRelease(t *testing.T) {

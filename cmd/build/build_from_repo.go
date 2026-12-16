@@ -581,8 +581,7 @@ func runBuildFromRepo(cmd *cobra.Command, args []string) error {
 				fmt.Printf(" Your AWS account appears to be functional based on earlier checks.\n")
 			} else {
 				fmt.Printf(" Verify your cloud provider account %s following the instructions below:\n", account.Name)
-				fmt.Printf("  - For CloudFormation users: Please create your CloudFormation Stack using the provided template at %s. Watch the CloudFormation guide at %s for help.\n", urlMsg(*account.AwsCloudFormationTemplateURL), urlMsg(dataaccess.AwsCloudFormationGuideURL))
-				fmt.Printf("  - For Terraform users: Execute the Terraform scripts available at %s, by using the Account Config Identity ID below. For guidance our Terraform instructional video is at %s.\n", urlMsg(dataaccess.AwsGcpTerraformScriptsURL), urlMsg(dataaccess.AwsGcpTerraformGuideURL))
+				fmt.Printf("  - Please create your CloudFormation Stack using the provided template at %s. Watch the CloudFormation guide at %s for help.\n", urlMsg(*account.AwsCloudFormationTemplateURL), urlMsg(dataaccess.AwsCloudFormationGuideURL))
 			}
 		}
 
@@ -593,7 +592,10 @@ func runBuildFromRepo(cmd *cobra.Command, args []string) error {
 				fmt.Printf(" Your GCP account appears to be functional based on earlier checks.\n")
 			} else {
 				fmt.Printf(" Verify your cloud provider account %s following the instructions below:\n", account.Name)
-				fmt.Printf("  - Execute the Terraform scripts available at %s, by using the Account Config Identity ID below. For guidance our Terraform instructional video is at %s.\n", urlMsg(dataaccess.AwsGcpTerraformScriptsURL), urlMsg(dataaccess.AwsGcpTerraformGuideURL))
+				fmt.Printf("  - Open Google Cloud Shell at %s and run the bootstrap command below:\n", urlMsg("https://shell.cloud.google.com/?cloudshell_ephemeral=true&show=terminal"))
+				if account.GcpBootstrapShellCommand != nil {
+					fmt.Printf("    %s\n", *account.GcpBootstrapShellCommand)
+				}
 			}
 		}
 		if azureAccountUnverified {
@@ -603,7 +605,10 @@ func runBuildFromRepo(cmd *cobra.Command, args []string) error {
 				fmt.Printf(" Your Azure account appears to be functional based on earlier checks.\n")
 			} else {
 				fmt.Printf(" Verify your cloud provider account %s following the instructions below:\n", account.Name)
-				fmt.Printf("  - Execute the Terraform scripts available at %s, by using the Account Config Identity ID below. For guidance our Terraform instructional video is at %s.\n", urlMsg(dataaccess.AwsGcpTerraformScriptsURL), urlMsg(dataaccess.AwsGcpTerraformGuideURL))
+				fmt.Printf("  - Open Azure Cloud Shell at %s and run the bootstrap command below:\n", urlMsg("https://portal.azure.com/#cloudshell/"))
+				if account.AzureBootstrapShellCommand != nil {
+					fmt.Printf("    %s\n", *account.AzureBootstrapShellCommand)
+				}
 			}
 		}
 
