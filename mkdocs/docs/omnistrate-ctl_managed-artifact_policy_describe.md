@@ -2,6 +2,19 @@
 
 Describe a managed artifact release policy
 
+### Synopsis
+
+Describe the managed artifact release policy for one Base Amenities environment and cloud provider.
+
+effectiveBundleVersion is the release host clusters restart onto:
+  - the pinned release, when one is pinned;
+  - otherwise the newest release READY for the organization;
+  - while no release is READY, the newest published release, pulled from
+    Omnistrate's public managed artifact repositories (usesPublicArtifacts is
+    true).
+With manual sync, a release becomes READY once you copy and verify it ('sync copy'
+or 'sync refresh-status'). usesPublicArtifacts is false while a release is pinned.
+
 ```
 omnistrate-ctl managed-artifact policy describe [flags]
 ```
