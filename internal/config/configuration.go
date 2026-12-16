@@ -112,25 +112,36 @@ func GetRefreshToken() (string, error) {
 // has expired or will expire within the given margin. This avoids a network
 // round-trip to validate the token when we can tell locally it's stale.
 func IsTokenExpired(token string, margin time.Duration) bool {
+	expiry, ok := TokenExpiry(token)
+	if !ok {
+		return true
+	}
+
+	return !time.Now().Add(margin).Before(expiry)
+}
+
+// TokenExpiry returns the time in the JWT's exp claim. The second return
+// value is false when the token is malformed or has no exp claim.
+func TokenExpiry(token string) (time.Time, bool) {
 	parts := strings.SplitN(token, ".", 3)
 	if len(parts) != 3 {
-		return true
+		return time.Time{}, false
 	}
 
 	// JWT payload is base64url-encoded (no padding)
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return true
+		return time.Time{}, false
 	}
 
 	var claims struct {
 		Exp int64 `json:"exp"`
 	}
 	if err := json.Unmarshal(payload, &claims); err != nil || claims.Exp == 0 {
-		return true
+		return time.Time{}, false
 	}
 
-	return time.Now().Add(margin).Unix() >= claims.Exp
+	return time.Unix(claims.Exp, 0), true
 }
 
 func GetIndexCacheTTL() time.Duration {

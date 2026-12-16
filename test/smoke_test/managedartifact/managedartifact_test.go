@@ -73,6 +73,12 @@ func TestManagedArtifactCommands(t *testing.T) {
 		require.NoError(t, cmd.RootCmd.ExecuteContext(ctx), "table command failed: %v", args)
 	}
 
+	// The policy reports a pin as effectiveBundleVersion. A template that neither
+	// auto-upgrades nor uses public artifacts has a release to restore.
+	originalPin := ""
+	if !originalPolicy.AutoUpgrade && !originalPolicy.UsesPublicArtifacts {
+		originalPin = originalPolicy.EffectiveBundleVersion
+	}
 	restored := false
 	restorePolicy := func() {
 		args := []string{
@@ -81,13 +87,15 @@ func TestManagedArtifactCommands(t *testing.T) {
 			"--cloud-provider", "aws",
 			fmt.Sprintf("--auto-upgrade=%t", originalPolicy.AutoUpgrade),
 		}
-		if !originalPolicy.AutoUpgrade && originalPolicy.PreferredBundleVersion != "" {
-			args = append(args, "--preferred-bundle-version", originalPolicy.PreferredBundleVersion)
+		if originalPin != "" {
+			args = append(args, "--preferred-bundle-version", originalPin)
 		}
 		var restoredPolicy model.ManagedArtifactReleasePolicy
 		runManagedArtifactJSON(t, ctx, &restoredPolicy, args...)
 		require.Equal(t, originalPolicy.AutoUpgrade, restoredPolicy.AutoUpgrade)
-		require.Equal(t, originalPolicy.PreferredBundleVersion, restoredPolicy.PreferredBundleVersion)
+		if originalPin != "" {
+			require.Equal(t, originalPin, restoredPolicy.EffectiveBundleVersion)
+		}
 	}
 	t.Cleanup(func() {
 		if !restored {
@@ -103,7 +111,6 @@ func TestManagedArtifactCommands(t *testing.T) {
 		"--auto-upgrade=false",
 		"--preferred-bundle-version", originalPolicy.EffectiveBundleVersion)
 	assert.False(t, pinnedPolicy.AutoUpgrade)
-	assert.Equal(t, originalPolicy.EffectiveBundleVersion, pinnedPolicy.PreferredBundleVersion)
 	assert.Equal(t, originalPolicy.EffectiveBundleVersion, pinnedPolicy.EffectiveBundleVersion)
 	var persistedPinnedPolicy model.ManagedArtifactReleasePolicy
 	runManagedArtifactJSON(t, ctx, &persistedPinnedPolicy,
@@ -115,7 +122,9 @@ func TestManagedArtifactCommands(t *testing.T) {
 	runManagedArtifactJSON(t, ctx, &restoredPolicy,
 		"managed-artifact", "policy", "describe", "--environment-type", "dev", "--cloud-provider", "aws")
 	require.Equal(t, originalPolicy.AutoUpgrade, restoredPolicy.AutoUpgrade)
-	require.Equal(t, originalPolicy.PreferredBundleVersion, restoredPolicy.PreferredBundleVersion)
+	if originalPin != "" {
+		require.Equal(t, originalPin, restoredPolicy.EffectiveBundleVersion)
+	}
 	restored = true
 }
 
