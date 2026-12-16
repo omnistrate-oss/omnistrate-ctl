@@ -141,12 +141,7 @@ WARNING! Account %s (ID: %s) is not verified. To complete the account configurat
 
 For AWS CloudFormation users:
 - Create your CloudFormation Stack using the template at: %s
-- Watch our setup guide at: %s
-
-For AWS Terraform users:
-- Execute the Terraform scripts from: %s
-- Use your Account Config ID: %s
-- Watch our Terraform guide at: %s`
+- Watch our setup guide at: %s`
 
 	AccountNotVerifiedWarningMsgTemplateGCP = `
 WARNING! Account %s (Project ID: %s,Project Number: %s) is not verified. To complete the account configuration setup, follow the instructions below:
@@ -171,12 +166,7 @@ Next step:
 Verify your account.
 For AWS CloudFormation users:
 - Please create your CloudFormation Stack using the provided template at %s
-- Watch the CloudFormation guide at %s for help
-
-For AWS Terraform users:
-- Execute the Terraform scripts from: %s
-- Use your Account Config ID: %s
-- Watch our Terraform guide at %s`
+- Watch the CloudFormation guide at %s for help`
 
 	NextStepVerifyAccountMsgTemplateGCP = `
 Next step:
@@ -206,8 +196,6 @@ Verify your Nebius account.
 - Every Nebius binding should become READY before using this account for deployments.`
 
 	AwsCloudFormationGuideURL = "https://youtu.be/Mu-4jppldwk"
-	AwsGcpTerraformScriptsURL = "https://github.com/omnistrate-oss/account-setup"
-	AwsGcpTerraformGuideURL   = "https://youtu.be/eKktc4QKgaA"
 )
 
 func PrintNextStepVerifyAccountMsg(account *openapiclient.DescribeAccountConfigResult) {
@@ -224,12 +212,10 @@ func PrintNextStepVerifyAccountMsg(account *openapiclient.DescribeAccountConfigR
 
 	// Determine cloud provider and set appropriate message
 	if account.AwsAccountID != nil {
-		targetAccountID := *account.AwsAccountID
 		nextStepMessage = fmt.Sprintf("Account: %s\n%s",
 			name,
 			fmt.Sprintf(NextStepVerifyAccountMsgTemplateAWS,
-				awsCloudFormationTemplateURL, AwsCloudFormationGuideURL,
-				AwsGcpTerraformScriptsURL, targetAccountID, AwsGcpTerraformGuideURL))
+				awsCloudFormationTemplateURL, AwsCloudFormationGuideURL))
 	} else if account.GcpProjectID != nil && account.GcpBootstrapShellCommand != nil {
 		nextStepMessage = fmt.Sprintf("Account: %s\n%s",
 			name,
@@ -257,7 +243,6 @@ func PrintAccountNotVerifiedWarning(account *openapiclient.DescribeAccountConfig
 		awsCloudFormationTemplateURL = *account.AwsCloudFormationTemplateURL
 	}
 
-	var targetAccountID string
 	var warningMessage string
 	name := account.Name
 	if name == "" {
@@ -267,8 +252,7 @@ func PrintAccountNotVerifiedWarning(account *openapiclient.DescribeAccountConfig
 	// Determine cloud provider and set appropriate message
 	if account.AwsAccountID != nil {
 		warningMessage = fmt.Sprintf(AccountNotVerifiedWarningMsgTemplateAWS, name, *account.AwsAccountID,
-			awsCloudFormationTemplateURL, AwsCloudFormationGuideURL,
-			AwsGcpTerraformScriptsURL, targetAccountID, AwsGcpTerraformGuideURL)
+			awsCloudFormationTemplateURL, AwsCloudFormationGuideURL)
 	} else if account.GcpProjectID != nil && account.GcpProjectNumber != nil && account.GcpBootstrapShellCommand != nil {
 		warningMessage = fmt.Sprintf(AccountNotVerifiedWarningMsgTemplateGCP, name, *account.GcpProjectID,
 			*account.GcpProjectNumber, *account.GcpBootstrapShellCommand)
