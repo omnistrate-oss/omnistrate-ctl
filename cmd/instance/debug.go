@@ -289,7 +289,8 @@ func writeDebugJSON(w io.Writer, data DebugData, collectErr error) error {
 
 // collectResourceDebugInfo fetches all per-resource debug data for the JSON output path.
 // It collects helm data (logs, values), terraform data (progress, history, files, logs),
-// operator data (input/output parameters), and compose data (input/output parameters)
+// operator data (input/output parameters), compose data (input/output parameters),
+// and kustomize data (input/output parameters)
 // for each resource in the plan DAG.
 // Optional enrichments are best-effort. A DebugResourceInstance failure or an
 // exhausted context is recorded in planDAG.Errors and returned alongside the
@@ -355,6 +356,9 @@ func collectResourceDebugInfoWithFetchers(ctx context.Context, token, serviceID,
 
 	// Collect compose debug data (input/output parameters) for compose resources
 	collectComposeDebugInfoWithFetchers(ctx, token, serviceID, planDAG, instanceData, inputParams, resultParams, result, fetchers.inputParams, fetchers.outputParams)
+
+	// Collect kustomize debug data (input/output parameters) for kustomize resources
+	collectKustomizeDebugInfoWithFetchers(ctx, token, serviceID, planDAG, instanceData, inputParams, resultParams, result, fetchers.inputParams, fetchers.outputParams)
 	// Report interruption independently unless it already caused the core debug failure.
 	if err := ctx.Err(); err != nil && !errors.Is(collectErr, err) {
 		ctxErr := fmt.Errorf("resource debug collection interrupted: %w", err)
@@ -634,6 +638,49 @@ func collectComposeDebugInfoWithFetchers(ctx context.Context, token, serviceID s
 
 		if len(cData.InputParams) > 0 || len(cData.OutputParams) > 0 {
 			info.Compose = cData
+		}
+	}
+}
+
+// collectKustomizeDebugInfoWithFetchers fetches kustomize debug data (input/output parameters)
+// for kustomize-type resources.
+func collectKustomizeDebugInfoWithFetchers(ctx context.Context, token, serviceID string, planDAG *PlanDAG, instanceData *openapiclientfleet.ResourceInstance, inputParams map[string]interface{}, resultParams map[string]interface{}, result map[string]*ResourceDebugInfo, fetchInput inputParamsFetcher, fetchOutput outputParamsFetcher) {
+	for _, node := range planDAG.Nodes {
+		if !isKustomizeResourceType(node.Type) {
+			continue
+		}
+
+		key := node.Key
+		if key == "" {
+			key = node.ID
+		}
+		info, exists := result[key]
+		if !exists {
+			continue
+		}
+
+		kData := &KustomizeData{}
+
+		fetchedInputParams, inputErr := fetchInput(
+			ctx, token, serviceID, node.ID,
+			instanceData.ProductTierId, instanceData.TierVersion,
+			inputParams,
+		)
+		if inputErr == nil {
+			kData.InputParams = fetchedInputParams
+		}
+
+		outputParams, outputErr := fetchOutput(
+			ctx, token, serviceID, node.ID,
+			instanceData.ProductTierId, instanceData.TierVersion,
+			resultParams,
+		)
+		if outputErr == nil {
+			kData.OutputParams = outputParams
+		}
+
+		if len(kData.InputParams) > 0 || len(kData.OutputParams) > 0 {
+			info.Kustomize = kData
 		}
 	}
 }

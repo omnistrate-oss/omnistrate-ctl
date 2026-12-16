@@ -70,6 +70,12 @@ type ComposeData struct {
 	OutputParams []OperatorOutputParam `json:"outputParams,omitempty"`
 }
 
+// KustomizeData holds Kustomize-specific debug data (input and output parameters).
+type KustomizeData struct {
+	InputParams  []OperatorInputParam  `json:"inputParams,omitempty"`
+	OutputParams []OperatorOutputParam `json:"outputParams,omitempty"`
+}
+
 // ResourceDebugInfo holds all debug information for a specific resource in the plan DAG.
 type ResourceDebugInfo struct {
 	ResourceID   string `json:"resourceId"`
@@ -93,11 +99,14 @@ type ResourceDebugInfo struct {
 
 	// Compose-specific data (populated for compose resources)
 	Compose *ComposeData `json:"compose,omitempty"`
+
+	// Kustomize-specific data (populated for kustomize resources)
+	Kustomize *KustomizeData `json:"kustomize,omitempty"`
 }
 
 // hasData returns true if any debug data has been populated for this resource.
 func (r *ResourceDebugInfo) hasData() bool {
-	return r.Helm != nil || r.Operator != nil || r.Compose != nil || r.TerraformProgress != nil ||
+	return r.Helm != nil || r.Operator != nil || r.Compose != nil || r.Kustomize != nil || r.TerraformProgress != nil ||
 		len(r.TerraformHistory) > 0 || len(r.TerraformFiles) > 0 || len(r.TerraformLogs) > 0 ||
 		len(r.TerraformPlanPreview) > 0 || len(r.TerraformPlanPreviewDiff) > 0 || len(r.TerraformPlanPreviewError) > 0
 }
