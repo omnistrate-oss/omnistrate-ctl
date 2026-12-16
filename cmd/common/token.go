@@ -19,6 +19,7 @@ func GetTokenWithLogin() (token string, err error) {
 	}
 
 	ctx := context.Background()
+	sessionExpired := false
 
 	// If token is present, check if it's expired locally before making a network call
 	if token != "" {
@@ -29,7 +30,12 @@ func GetTokenWithLogin() (token string, err error) {
 				return newToken, nil
 			}
 			log.Debug().Err(refreshErr).Msg("Token refresh failed, will re-authenticate")
-			_ = config.RemoveAuthConfig()
+			// Another omctl process sharing this config may have refreshed already.
+			if rotated, ok := storedTokenIfRotated(token); ok {
+				return rotated, nil
+			}
+			// Keep the stored config: a failed refresh must not log other processes out.
+			sessionExpired = true
 			token = ""
 			// Fall through to env-var exchange or interactive login below
 		} else {
@@ -41,7 +47,10 @@ func GetTokenWithLogin() (token string, err error) {
 				if refreshErr == nil {
 					return newToken, nil
 				}
-				_ = config.RemoveAuthConfig()
+				if rotated, ok := storedTokenIfRotated(token); ok {
+					return rotated, nil
+				}
+				sessionExpired = true
 				token = ""
 			} else {
 				return
@@ -59,6 +68,10 @@ func GetTokenWithLogin() (token string, err error) {
 	// instead of attempting an interactive login prompt that would fail
 	// with "huh: could not open a new TTY".
 	if !fileIsTerminal(os.Stdin) {
+		if sessionExpired {
+			err = errors.New("session expired and no TTY available for interactive login; please run 'omnistrate-ctl login' again, set OMNISTRATE_API_KEY, or use --api-key-stdin")
+			return
+		}
 		err = errors.New("not logged in and no TTY available for interactive login; please run 'omnistrate-ctl login' first, set OMNISTRATE_API_KEY, or use --api-key-stdin")
 		return
 	}
@@ -95,6 +108,19 @@ func exchangeAPIKeyEnv(ctx context.Context, apiKey string) (string, error) {
 	}
 
 	return result.JWTToken, nil
+}
+
+// storedTokenIfRotated returns the token currently stored in the config when it differs
+// from oldToken and is still usable, which means another process refreshed the session.
+func storedTokenIfRotated(oldToken string) (string, bool) {
+	current, err := config.GetToken()
+	if err != nil || current == "" || current == oldToken {
+		return "", false
+	}
+	if shouldRefreshToken(current) {
+		return "", false
+	}
+	return current, true
 }
 
 func shouldRefreshToken(token string) bool {
