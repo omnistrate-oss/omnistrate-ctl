@@ -13,7 +13,7 @@ omnistrate-ctl deployment-cell delete [flags]
 ### Options
 
 ```
-  -c, --customer-email string   Customer email to filter by (required)
+  -c, --customer-email string   Customer email for customer-owned deployment cells; omit for service-provider-owned cells
   -f, --force                   Force delete without confirmation
   -h, --help                    help for delete
   -i, --id string               Deployment cell ID (required)
