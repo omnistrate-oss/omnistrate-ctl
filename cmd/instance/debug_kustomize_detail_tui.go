@@ -16,10 +16,11 @@ const (
 	kustomizeTabAppLogs    = 0
 	kustomizeTabInputVars  = 1
 	kustomizeTabOutputVars = 2
-	kustomizeNumTabs       = 3
+	kustomizeTabWfErrors   = 3
+	kustomizeNumTabs       = 4
 )
 
-var kustomizeTabNames = []string{"App Logs", "Deployment API parameters", "Deployment Output Parameters"}
+var kustomizeTabNames = []string{"App Logs", "Deployment API parameters", "Deployment Output Parameters", "Workflow Events"}
 
 func init() {
 	if len(kustomizeTabNames) != kustomizeNumTabs {
@@ -61,6 +62,8 @@ type kustomizeDetailModel struct {
 	outputCursor int
 	outputScroll int
 
+	wfErrors *workflowErrorsState
+
 	clipboardMsg string
 }
 
@@ -76,6 +79,7 @@ func newKustomizeDetailModel(node PlanDAGNode, data DebugData) kustomizeDetailMo
 		loading:   true,
 		spinner:   newResourceDetailSpinner(),
 		appLogs:   newAppLogsState(appLogStreamsForResource(data, node)),
+		wfErrors:  &workflowErrorsState{},
 	}
 }
 
@@ -118,7 +122,7 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
-		if m.loading || (m.appLogs != nil && m.appLogs.streaming) {
+		if m.loading || m.wfErrors.refreshing || isWorkflowInProgress(m.getWfEvents()) || (m.appLogs != nil && m.appLogs.streaming) {
 			var cmd tea.Cmd
 			m.spinner, cmd = m.spinner.Update(msg)
 			return m, cmd
@@ -133,7 +137,14 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.outputParams = msg.outputParams
 		m.inputTree = buildOperatorParamTree(m.inputParams)
 		m.outputTree = buildOperatorOutputParamTree(m.outputParams)
-		return m, nil
+		return m, scheduleResourceWorkflowRefreshIfNeeded(m.debugData, m.node)
+
+	case wfEventsRefreshTickMsg:
+		return m, handleResourceWorkflowRefreshTick(m.debugData, m.node, m.wfErrors)
+	case wfEventsRefreshMsg:
+		return m, handleResourceWorkflowRefresh(m.debugData, m.node, m.wfErrors, msg)
+	case wfCountdownTickMsg:
+		return m, handleResourceWorkflowCountdown(m.debugData, m.node)
 
 	case appLogLineMsg:
 		return m, m.appLogs.handleLine(msg, m.bodyHeight(), m.contentWidth())
@@ -146,13 +157,29 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.appLogs.stop()
 			return m, tea.Quit
 		case "esc":
+			if m.wfErrors.modalText != "" {
+				m.closeWfEventModal()
+				return m, nil
+			}
 			m.appLogs.stop()
 			return m, func() tea.Msg { return backToDagMsg{} }
 		case "tab":
+			if m.wfErrors.modalText != "" {
+				return m, nil
+			}
 			m.activeTab = (m.activeTab + 1) % kustomizeNumTabs
 		case "shift+tab":
+			if m.wfErrors.modalText != "" {
+				return m, nil
+			}
 			m.activeTab = (m.activeTab - 1 + kustomizeNumTabs) % kustomizeNumTabs
 		case "up", "k":
+			if m.wfErrors.modalText != "" {
+				if m.wfErrors.modalScroll > 0 {
+					m.wfErrors.modalScroll--
+				}
+				return m, nil
+			}
 			switch m.activeTab {
 			case kustomizeTabAppLogs:
 				m.appLogs.scrollUp()
@@ -160,8 +187,19 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.inputCursor, m.inputScroll = moveResourceDetailTreeUp(m.inputTree, m.inputCursor, m.inputScroll, m.visibleRows())
 			case kustomizeTabOutputVars:
 				m.outputCursor, m.outputScroll = moveResourceDetailTreeUp(m.outputTree, m.outputCursor, m.outputScroll, m.visibleRows())
+			case kustomizeTabWfErrors:
+				if m.wfErrors.cursor > 0 {
+					m.wfErrors.cursor--
+				}
 			}
 		case "down", "j":
+			if m.wfErrors.modalText != "" {
+				m.wfErrors.modalScroll++
+				if maxScroll := wfEventModalMaxScroll(m.wfErrors, m.width, m.height); m.wfErrors.modalScroll > maxScroll {
+					m.wfErrors.modalScroll = maxScroll
+				}
+				return m, nil
+			}
 			switch m.activeTab {
 			case kustomizeTabAppLogs:
 				m.appLogs.scrollDown(m.bodyHeight(), m.contentWidth())
@@ -169,6 +207,10 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.inputCursor, m.inputScroll = moveResourceDetailTreeDown(m.inputTree, m.inputCursor, m.inputScroll, m.visibleRows())
 			case kustomizeTabOutputVars:
 				m.outputCursor, m.outputScroll = moveResourceDetailTreeDown(m.outputTree, m.outputCursor, m.outputScroll, m.visibleRows())
+			case kustomizeTabWfErrors:
+				if m.wfErrors.cursor < len(flattenWfEventItems(m.getWfEvents()))-1 {
+					m.wfErrors.cursor++
+				}
 			}
 		case "enter":
 			switch m.activeTab {
@@ -176,6 +218,8 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				toggleResourceDetailTreeNode(m.inputTree, m.inputCursor)
 			case kustomizeTabOutputVars:
 				toggleResourceDetailTreeNode(m.outputTree, m.outputCursor)
+			case kustomizeTabWfErrors:
+				m.openWfEventModal()
 			}
 		case "right", "l":
 			switch m.activeTab {
@@ -196,12 +240,19 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				collapseResourceDetailTreeNode(m.outputTree, m.outputCursor)
 			}
 		case "pgup":
-			if m.activeTab == kustomizeTabAppLogs {
+			switch m.activeTab {
+			case kustomizeTabAppLogs:
 				m.appLogs.pageUp(m.bodyHeight())
+			case kustomizeTabWfErrors:
+				m.wfErrors.cursor = max(m.wfErrors.cursor-m.visibleRows(), 0)
 			}
 		case "pgdown":
-			if m.activeTab == kustomizeTabAppLogs {
+			switch m.activeTab {
+			case kustomizeTabAppLogs:
 				m.appLogs.pageDown(m.bodyHeight(), m.contentWidth())
+			case kustomizeTabWfErrors:
+				last := len(flattenWfEventItems(m.getWfEvents())) - 1
+				m.wfErrors.cursor = max(min(m.wfErrors.cursor+m.visibleRows(), last), 0)
 			}
 		case "f":
 			if m.activeTab == kustomizeTabAppLogs {
@@ -231,6 +282,10 @@ func (m kustomizeDetailModel) View() string {
 		return "Loading..."
 	}
 
+	if m.wfErrors.modalText != "" {
+		return renderWfEventModal(m.wfErrors, m.width, m.height)
+	}
+
 	header := renderResourceDetailHeader(m.width, m.node)
 	tabs := renderResourceDetailTabsWithBody(m.width, m.bodyHeight(), kustomizeTabNames, m.activeTab, m.tabContent())
 	footer := m.renderFooter()
@@ -246,6 +301,8 @@ func (m kustomizeDetailModel) tabContent() string {
 		return m.renderParamTreeTab(kustomizeTabNames[kustomizeTabInputVars], m.inputTree, m.inputCursor, m.inputScroll, m.inputErr)
 	case kustomizeTabOutputVars:
 		return m.renderParamTreeTab(kustomizeTabNames[kustomizeTabOutputVars], m.outputTree, m.outputCursor, m.outputScroll, m.outputErr)
+	case kustomizeTabWfErrors:
+		return renderResourceWorkflowEventsTab(m.debugData, m.node, m.wfErrors, m.bodyHeight(), m.contentWidth(), m.spinner.View())
 	}
 	return ""
 }
@@ -267,6 +324,8 @@ func (m kustomizeDetailModel) renderFooter() string {
 		if len(m.outputTree) > 0 {
 			text = "↑↓: navigate  y: copy  " + text
 		}
+	case kustomizeTabWfErrors:
+		text = "↑↓/pgup/pgdn: scroll  enter: details  y: copy  " + text
 	}
 	return renderResourceDetailFooter(m.width, m.clipboardMsg, text)
 }
@@ -286,6 +345,8 @@ func (m kustomizeDetailModel) copyableContent() string {
 			return ""
 		}
 		params = m.outputParams
+	case kustomizeTabWfErrors:
+		return workflowEventsCopyText(m.getWfEvents())
 	default:
 		return ""
 	}
@@ -306,4 +367,27 @@ func (m kustomizeDetailModel) visibleRows() int {
 
 func (m kustomizeDetailModel) contentWidth() int {
 	return resourceDetailContentWidth(m.width)
+}
+
+func (m kustomizeDetailModel) getWfEvents() *ResourceWorkflowSteps {
+	return getResourceWorkflowEvents(m.debugData, m.node)
+}
+
+// openWfEventModal opens the detail pop-up for the selected workflow event. Events are shown as recorded.
+func (m kustomizeDetailModel) openWfEventModal() {
+	items := flattenWfEventItems(m.getWfEvents())
+	if m.wfErrors.cursor < 0 || m.wfErrors.cursor >= len(items) {
+		return
+	}
+	if item := items[m.wfErrors.cursor]; item.event != nil {
+		m.wfErrors.modalText = formatEventDetail(item.event)
+		m.wfErrors.modalTitle = extractEventAction(item.event.Message)
+		m.wfErrors.modalScroll = 0
+	}
+}
+
+func (m kustomizeDetailModel) closeWfEventModal() {
+	m.wfErrors.modalText = ""
+	m.wfErrors.modalTitle = ""
+	m.wfErrors.modalScroll = 0
 }

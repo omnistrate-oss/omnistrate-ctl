@@ -30,6 +30,7 @@ func TestKustomizeTabNames(t *testing.T) {
 	require.Equal(t, "App Logs", kustomizeTabNames[kustomizeTabAppLogs])
 	require.Equal(t, "Deployment API parameters", kustomizeTabNames[kustomizeTabInputVars])
 	require.Equal(t, "Deployment Output Parameters", kustomizeTabNames[kustomizeTabOutputVars])
+	require.Equal(t, "Workflow Events", kustomizeTabNames[kustomizeTabWfErrors])
 }
 
 func TestIsKustomizeResourceType(t *testing.T) {
@@ -88,7 +89,7 @@ func TestKustomizeParamsMsgBuildsTrees(t *testing.T) {
 }
 
 func TestKustomizeTabCyclesAllTabs(t *testing.T) {
-	model := kustomizeDetailModel{activeTab: kustomizeTabAppLogs}
+	model := kustomizeDetailModel{activeTab: kustomizeTabAppLogs, wfErrors: &workflowErrorsState{}}
 
 	for i := 0; i < kustomizeNumTabs; i++ {
 		require.Equal(t, i, model.activeTab)
@@ -99,11 +100,12 @@ func TestKustomizeTabCyclesAllTabs(t *testing.T) {
 
 	updatedAny, _ := model.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
 	model = updatedAny.(kustomizeDetailModel)
-	require.Equal(t, kustomizeTabOutputVars, model.activeTab)
+	require.Equal(t, kustomizeTabWfErrors, model.activeTab)
 }
 
 func TestKustomizeParamTabNavigationUpDown(t *testing.T) {
 	model := kustomizeDetailModel{
+		wfErrors:  &workflowErrorsState{},
 		activeTab: kustomizeTabInputVars,
 		width:     80,
 		height:    20,
@@ -148,7 +150,7 @@ func TestKustomizeViewRendersParamTabs(t *testing.T) {
 	require.Contains(t, view, "Deployment API parameters")
 	require.Contains(t, view, "Deployment Output Parameters")
 	require.Contains(t, view, "[Kustomize]")
-	require.NotContains(t, view, "Workflow Events")
+	require.Contains(t, view, "Workflow Events")
 
 	m.activeTab = kustomizeTabInputVars
 	view = m.View()
@@ -201,4 +203,116 @@ func TestKustomizeEscReturnsToDag(t *testing.T) {
 	require.NotNil(t, cmd)
 	_, ok := cmd().(backToDagMsg)
 	require.True(t, ok)
+}
+
+const testKustomizeRenderEventMessage = `{"action":"GenerateKustomizeCRDs","kustomizeCRDsTemplate":"apiVersion: v1\nkind: Secret\nmetadata:\n  name: db-creds\nstringData:\n  password: hunter2\n"}`
+
+func newTestKustomizeWfModel() kustomizeDetailModel {
+	node := PlanDAGNode{ID: "r-kustomize", Key: "web", Name: "web", Type: "Kustomize"}
+	data := DebugData{PlanDAG: &PlanDAG{WorkflowStepsByKey: map[string]*ResourceWorkflowSteps{
+		"web": {Steps: []WorkflowStepInfo{
+			{
+				Name:      "Deployment",
+				Status:    "failed",
+				StartTime: "2026-12-01T00:00:00Z",
+				EndTime:   "2026-12-01T00:05:00Z",
+				Events: []dataaccess.DebugEvent{
+					{EventTime: "2026-12-01T00:00:10Z", EventType: "Debug", Message: testKustomizeRenderEventMessage},
+					{EventTime: "2026-12-01T00:05:00Z", EventType: "Failed", Message: "workflow failed. Reason: waiting for applications to be ready"},
+				},
+			},
+		}},
+	}}}
+	m := newKustomizeDetailModel(node, data)
+	m.width = 140
+	m.height = 40
+	m.loading = false
+	m.activeTab = kustomizeTabWfErrors
+	return m
+}
+
+func kustomizeEventCursor(t *testing.T, m kustomizeDetailModel, message string) int {
+	t.Helper()
+	for i, item := range flattenWfEventItems(m.getWfEvents()) {
+		if item.event != nil && item.event.Message == message {
+			return i
+		}
+	}
+	t.Fatalf("event %q not found", message)
+	return -1
+}
+
+func TestKustomizeWorkflowEventsTabRenders(t *testing.T) {
+	m := newTestKustomizeWfModel()
+	view := m.View()
+	require.Contains(t, view, "Workflow Events")
+	require.Contains(t, view, "Deployment")
+	require.Contains(t, view, "enter: details")
+}
+
+func TestKustomizeWorkflowEventsCursorMoves(t *testing.T) {
+	m := newTestKustomizeWfModel()
+	items := flattenWfEventItems(m.getWfEvents())
+	require.Greater(t, len(items), 1)
+
+	for i := 0; i < len(items)+3; i++ {
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		m = updated.(kustomizeDetailModel)
+	}
+	require.Equal(t, len(items)-1, m.wfErrors.cursor)
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	m = updated.(kustomizeDetailModel)
+	require.Equal(t, 0, m.wfErrors.cursor)
+
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	m = updated.(kustomizeDetailModel)
+	require.Equal(t, len(items)-1, m.wfErrors.cursor)
+}
+
+func TestKustomizeWorkflowEventModalShowsEventAsIs(t *testing.T) {
+	m := newTestKustomizeWfModel()
+	m.wfErrors.cursor = kustomizeEventCursor(t, m, testKustomizeRenderEventMessage)
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(kustomizeDetailModel)
+	require.NotEmpty(t, m.wfErrors.modalText)
+	require.Contains(t, m.wfErrors.modalText, "kustomizeCRDsTemplate")
+	require.Contains(t, m.wfErrors.modalText, "db-creds")
+
+	// Tab switching is ignored while the pop-up is open.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = updated.(kustomizeDetailModel)
+	require.Equal(t, kustomizeTabWfErrors, m.activeTab)
+
+	// The first esc closes the pop-up and stays in the detail view.
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = updated.(kustomizeDetailModel)
+	require.Empty(t, m.wfErrors.modalText)
+	require.Nil(t, cmd)
+
+	// The second esc returns to the plan graph.
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	require.NotNil(t, cmd)
+	require.IsType(t, backToDagMsg{}, cmd())
+}
+
+func TestKustomizeWorkflowEventsCopyIncludesAllEvents(t *testing.T) {
+	m := newTestKustomizeWfModel()
+	content := m.copyableContent()
+	require.Contains(t, content, "kustomizeCRDsTemplate")
+	require.Contains(t, content, "workflow failed. Reason: waiting for applications to be ready")
+}
+
+func TestKustomizeWorkflowEventsEmptyState(t *testing.T) {
+	m := newKustomizeDetailModel(PlanDAGNode{ID: "r1", Key: "web", Name: "web", Type: "Kustomize"}, DebugData{})
+	m.width = 140
+	m.height = 30
+	m.activeTab = kustomizeTabWfErrors
+	require.NotPanics(t, func() { _ = m.View() })
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(kustomizeDetailModel)
+	require.Empty(t, m.wfErrors.modalText)
+	require.Empty(t, m.copyableContent())
 }
