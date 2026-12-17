@@ -6,10 +6,11 @@ Update a managed artifact release policy
 
 Update automatic managed artifact release adoption and private sync mode for one Base Amenities environment and cloud provider.
 
-Enabling auto-upgrade clears a stored release pin. Disabling auto-upgrade pins the
-release set by --preferred-bundle-version, or the current effective release if the
-flag is omitted. Only a release whose private sync is READY can be pinned or
-rendered as effective; auto-upgrade follows the newest READY release. The CLI
+Enabling auto-upgrade clears a stored release pin; the template then follows the
+newest READY release. Disabling auto-upgrade pins the release set by
+--preferred-bundle-version; if the flag is omitted, it keeps the stored pin or pins
+the newest READY release. Only a release that is READY for the organization can be
+pinned. The output shows the pinned release as effectiveBundleVersion. The CLI
 forwards the requested policy for every supported cloud provider and leaves
 authorization and readiness checks to the Omnistrate API.
 
@@ -22,12 +23,12 @@ target whose account disables automatic private artifact publication, or whose
 copy is denied, ends FAILED. Omit --manual-sync to keep the stored value (false by
 default).
 
-Manual sync never auto-upgrades: --manual-sync=true needs --auto-upgrade=false.
-While manual sync is stored, --auto-upgrade=true is rejected unless the same
-command passes --manual-sync=false. With manual sync, --auto-upgrade=false and
-no READY release to pin, the selection stays empty: deployment cells keep public
-managed artifacts until a release you copy is READY. Without manual sync, that
-case is rejected.
+Manual sync cannot be combined with auto-upgrade: --manual-sync=true needs
+--auto-upgrade=false. While manual sync is stored, --auto-upgrade=true is rejected
+unless the same command passes --manual-sync=false. With manual sync,
+--auto-upgrade=false and no READY release to pin, the template stays unpinned: host
+clusters use the newest published release from public managed artifacts until a
+release you copy is READY. Without manual sync, that case is rejected.
 --manual-sync applies to syncs claimed or created after the update. Existing
 MANUAL syncs stay MANUAL until reconciled ('managed-artifact sync reconcile').
 

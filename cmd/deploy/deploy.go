@@ -2247,10 +2247,7 @@ func showCloudSetupInstructions(cloudProvider, instanceID string) {
 	case "aws":
 		fmt.Printf(dataaccess.NextStepVerifyAccountMsgTemplateAWS,
 			"https://console.aws.amazon.com/cloudformation/",
-			dataaccess.AwsCloudFormationGuideURL,
-			dataaccess.AwsGcpTerraformScriptsURL,
-			instanceID,
-			dataaccess.AwsGcpTerraformGuideURL)
+			dataaccess.AwsCloudFormationGuideURL)
 	case "gcp":
 		fmt.Printf(dataaccess.NextStepVerifyAccountMsgTemplateGCP,
 			"# Follow the setup commands for your GCP project")
