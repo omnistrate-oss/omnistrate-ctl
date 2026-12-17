@@ -1502,3 +1502,72 @@ func TestDebugDataJSONOmitsEmptyProductTierIDAndVersion(t *testing.T) {
 	require.NotContains(decoded, "productTierId", "empty productTierId should be omitted")
 	require.NotContains(decoded, "tierVersion", "empty tierVersion should be omitted")
 }
+
+func TestCollectKustomizeDebugInfoPopulatesKustomizeField(t *testing.T) {
+	require := require.New(t)
+
+	planDAG := &PlanDAG{
+		Nodes: map[string]PlanDAGNode{
+			"r-kust": {ID: "r-kust", Key: "kustomizeRoot", Name: "kustomizeRoot", Type: "Kustomize"},
+			"r-helm": {ID: "r-helm", Key: "licensingChart", Name: "licensingChart", Type: "HelmChart"},
+		},
+	}
+	instanceData := &openapiclientfleet.ResourceInstance{
+		ProductTierId: "tier-1",
+		TierVersion:   "v1",
+	}
+	result := map[string]*ResourceDebugInfo{
+		"kustomizeRoot":  {ResourceID: "r-kust", ResourceKey: "kustomizeRoot", ResourceType: "Kustomize"},
+		"licensingChart": {ResourceID: "r-helm", ResourceKey: "licensingChart", ResourceType: "HelmChart"},
+	}
+	inputParams := map[string]interface{}{"username": "postgres"}
+	resultParams := map[string]interface{}{"username": "postgres"}
+
+	collectKustomizeDebugInfoWithFetchers(
+		context.Background(), "token", "service-1", planDAG, instanceData, inputParams, resultParams, result,
+		func(ctx context.Context, token, serviceID, resourceID, productTierID, tierVersion string, params map[string]interface{}) ([]OperatorInputParam, error) {
+			require.Equal("r-kust", resourceID)
+			require.Equal("tier-1", productTierID)
+			require.Equal("v1", tierVersion)
+			require.Equal(inputParams, params)
+			return []OperatorInputParam{{Key: "username", ResolvedValue: "postgres"}}, nil
+		},
+		func(ctx context.Context, token, serviceID, resourceID, productTierID, tierVersion string, params map[string]interface{}) ([]OperatorOutputParam, error) {
+			require.Equal("r-kust", resourceID)
+			require.Equal(resultParams, params)
+			return []OperatorOutputParam{{Key: "username", ResolvedValue: "postgres"}}, nil
+		},
+	)
+
+	require.NotNil(result["kustomizeRoot"].Kustomize)
+	require.Len(result["kustomizeRoot"].Kustomize.InputParams, 1)
+	require.Len(result["kustomizeRoot"].Kustomize.OutputParams, 1)
+	require.True(result["kustomizeRoot"].hasData())
+	require.Nil(result["licensingChart"].Kustomize)
+}
+
+func TestCollectKustomizeDebugInfoSkipsOnFetchErrors(t *testing.T) {
+	require := require.New(t)
+
+	planDAG := &PlanDAG{
+		Nodes: map[string]PlanDAGNode{
+			"r-kust": {ID: "r-kust", Key: "kustomizeRoot", Type: "Kustomize"},
+		},
+	}
+	result := map[string]*ResourceDebugInfo{
+		"kustomizeRoot": {ResourceID: "r-kust", ResourceKey: "kustomizeRoot", ResourceType: "Kustomize"},
+	}
+
+	collectKustomizeDebugInfoWithFetchers(
+		context.Background(), "token", "service-1", planDAG, &openapiclientfleet.ResourceInstance{}, nil, nil, result,
+		func(context.Context, string, string, string, string, string, map[string]interface{}) ([]OperatorInputParam, error) {
+			return nil, errors.New("boom")
+		},
+		func(context.Context, string, string, string, string, string, map[string]interface{}) ([]OperatorOutputParam, error) {
+			return nil, errors.New("boom")
+		},
+	)
+
+	require.Nil(result["kustomizeRoot"].Kustomize)
+	require.False(result["kustomizeRoot"].hasData())
+}
