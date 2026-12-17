@@ -13,6 +13,9 @@ jobs:
   test-install-script:
     runs-on: ${{ matrix.os }}
     permissions: {}
+    env:
+      # On PRs test the script from the PR commit; otherwise use main
+      INSTALL_SCRIPT_REF: ${{ github.event.pull_request.head.sha || 'main' }}
 
     strategy:
       matrix:
@@ -26,7 +29,7 @@ jobs:
         run: |
           # Test the exact curl command from the documentation
           # This simulates what users will actually run
-          curl -fsSL https://raw.githubusercontent.com/omnistrate-oss/omnistrate-ctl/main/install-ctl.sh | sh
+          curl -fsSL "https://raw.githubusercontent.com/omnistrate-oss/omnistrate-ctl/${INSTALL_SCRIPT_REF}/install-ctl.sh" | sh
 
           # Add omnistrate-ctl to PATH and get version
           export PATH="$HOME/.omnistrate/bin:$PATH"
@@ -41,7 +44,7 @@ jobs:
         run: |
           # Test the exact curl command from the documentation
           # This simulates what users will actually run
-          curl -fsSL https://raw.githubusercontent.com/omnistrate-oss/omnistrate-ctl/main/install-ctl.sh | sh
+          curl -fsSL "https://raw.githubusercontent.com/omnistrate-oss/omnistrate-ctl/${INSTALL_SCRIPT_REF}/install-ctl.sh" | sh
 
           # Add omnistrate-ctl to PATH and get version
           export PATH="$HOME/.omnistrate/bin:$PATH"
