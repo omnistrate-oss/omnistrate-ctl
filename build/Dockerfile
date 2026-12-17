@@ -43,7 +43,10 @@ RUN --mount=type=bind,source=.,target=/go/src/ctl,rw \
       github.com/omnistrate-oss/omnistrate-ctl
 
 ## Deploy
-FROM alpine:latest AS app
+# Pinned to 3.24 instead of latest: alpine 3.25 ships busybox 1.38.0, which matches
+# CVE-2026-38753/38754/38755 with no fixed package and fails the Grype scan. 3.24 ships
+# busybox 1.37.0. Move back to latest once a fixed busybox is available.
+FROM alpine:3.24 AS app
 
 # The published alpine:latest image is rebuilt less often than the Alpine package
 # repository is updated, so its preinstalled packages can carry already-fixed CVEs — the
