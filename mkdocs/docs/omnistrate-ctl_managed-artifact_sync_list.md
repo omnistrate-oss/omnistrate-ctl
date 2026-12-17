@@ -37,7 +37,7 @@ omnistrate-ctl managed-artifact sync list --target-id hc-123 -o json
       --registry-type string            Registry type: private_ecr or public_ecr (omitted defaults to private ECR)
       --status string                   Filter by status: pending, in_progress, ready, failed, skipped, or manual
       --target-id string                Filter by execution provisioner ID; must also match any destination account filter
-      --updated-after string            Filter syncs updated at or after this RFC3339 timestamp
+      --updated-after string            Filter syncs updated after this RFC3339 timestamp
       --updated-before string           Filter syncs updated before this RFC3339 timestamp
 ```
 

@@ -121,7 +121,7 @@ func init() {
 	syncListCmd.Flags().String("registry-type", "", "Registry type: private_ecr or public_ecr (omitted defaults to private ECR)")
 	syncListCmd.Flags().String("destination-account-id", "", "Filter either ECR registry type by 12-digit destination AWS account ID")
 	syncListCmd.Flags().String("target-id", "", "Filter by execution provisioner ID; must also match any destination account filter")
-	syncListCmd.Flags().String("updated-after", "", "Filter syncs updated at or after this RFC3339 timestamp")
+	syncListCmd.Flags().String("updated-after", "", "Filter syncs updated after this RFC3339 timestamp")
 	syncListCmd.Flags().String("updated-before", "", "Filter syncs updated before this RFC3339 timestamp")
 	syncListCmd.Flags().Int("limit", 20, "Maximum number of syncs to return (1-100)")
 	syncListCmd.Flags().String("next-page-token", "", "Opaque token returned by the previous page")

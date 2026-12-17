@@ -20,7 +20,7 @@ omnistrate-ctl managed-artifact release list --bundle-version r0000020 -o json
   -h, --help                     help for list
       --limit int                Maximum number of releases to return (1-100) (default 20)
       --next-page-token string   Opaque token returned by the previous page
-      --released-after string    Filter releases at or after this RFC3339 timestamp
+      --released-after string    Filter releases after this RFC3339 timestamp
       --released-before string   Filter releases before this RFC3339 timestamp
 ```
 

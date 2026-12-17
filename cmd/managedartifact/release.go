@@ -63,7 +63,7 @@ func init() {
 	releaseCmd.AddCommand(releaseDescribeCmd)
 
 	releaseListCmd.Flags().String("bundle-version", "", "Filter by bundle version, for example r0000020")
-	releaseListCmd.Flags().String("released-after", "", "Filter releases at or after this RFC3339 timestamp")
+	releaseListCmd.Flags().String("released-after", "", "Filter releases after this RFC3339 timestamp")
 	releaseListCmd.Flags().String("released-before", "", "Filter releases before this RFC3339 timestamp")
 	releaseListCmd.Flags().Int("limit", 20, "Maximum number of releases to return (1-100)")
 	releaseListCmd.Flags().String("next-page-token", "", "Opaque token returned by the previous page")
