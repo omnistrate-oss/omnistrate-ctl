@@ -23,7 +23,7 @@ func TestUpgradeCommands(t *testing.T) {
 
 func TestUpgradeCommandFlags(t *testing.T) {
 	// Verify flags on the root upgrade command
-	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades"}
+	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades", "upgrade-failure-policy"}
 	for _, flagName := range flags {
 		flag := Cmd.Flags().Lookup(flagName)
 		require.NotNil(t, flag, "Expected flag %s not found on upgrade command", flagName)
@@ -35,7 +35,7 @@ func TestCreateCommandFlags(t *testing.T) {
 	require.Equal(t, "Create an upgrade path for one or more instances", createCmd.Short)
 
 	// Check flags
-	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades"}
+	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades", "upgrade-failure-policy"}
 	for _, flagName := range flags {
 		flag := createCmd.Flags().Lookup(flagName)
 		require.NotNil(t, flag, "Expected flag %s not found on create command", flagName)

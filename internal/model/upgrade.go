@@ -1,5 +1,7 @@
 package model
 
+import "fmt"
+
 // UpgradePathStatus represents the status of an upgrade path
 type UpgradePathStatus string
 
@@ -15,7 +17,75 @@ const (
 	Cancelled  UpgradePathStatus = "CANCELLED"
 	Skipped    UpgradePathStatus = "SKIPPED"
 	Verifying  UpgradePathStatus = "VERIFYING"
+	// PartiallyComplete is an Auto Rollback upgrade that ended with at least one instance rolled back or failed
+	PartiallyComplete UpgradePathStatus = "PARTIALLY_COMPLETE"
 )
+
+// InstanceUpgradeStatus is the status of one instance in an upgrade path.
+type InstanceUpgradeStatus string
+
+func (v InstanceUpgradeStatus) String() string {
+	return string(v)
+}
+
+const (
+	InstanceUpgradePending        InstanceUpgradeStatus = "PENDING"
+	InstanceUpgradeScheduled      InstanceUpgradeStatus = "SCHEDULED"
+	InstanceUpgradeInProgress     InstanceUpgradeStatus = "IN_PROGRESS"
+	InstanceUpgradeComplete       InstanceUpgradeStatus = "COMPLETE"
+	InstanceUpgradeFailed         InstanceUpgradeStatus = "FAILED"
+	InstanceUpgradeSkipped        InstanceUpgradeStatus = "SKIPPED"
+	InstanceUpgradeCancelled      InstanceUpgradeStatus = "CANCELLED"
+	InstanceUpgradeRollingBack    InstanceUpgradeStatus = "ROLLING_BACK"
+	InstanceUpgradeRolledBack     InstanceUpgradeStatus = "ROLLED_BACK"
+	InstanceUpgradeRollbackFailed InstanceUpgradeStatus = "ROLLBACK_FAILED"
+)
+
+// IsFinal reports whether the instance's upgrade has ended.
+func (v InstanceUpgradeStatus) IsFinal() bool {
+	switch v {
+	case InstanceUpgradeComplete, InstanceUpgradeFailed, InstanceUpgradeSkipped, InstanceUpgradeCancelled,
+		InstanceUpgradeRolledBack, InstanceUpgradeRollbackFailed:
+		return true
+	}
+	return false
+}
+
+// HasStarted reports whether the instance's upgrade has started or ended, rather than waiting to start.
+func (v InstanceUpgradeStatus) HasStarted() bool {
+	return v != "" && v != InstanceUpgradePending && v != InstanceUpgradeScheduled
+}
+
+// UpgradeFailurePolicy says what happens to an instance whose upgrade fails.
+type UpgradeFailurePolicy string
+
+func (v UpgradeFailurePolicy) String() string {
+	return string(v)
+}
+
+const (
+	// ManualRollForward leaves an instance whose upgrade failed as it is. It is the default.
+	ManualRollForward UpgradeFailurePolicy = "ManualRollForward"
+	// AutoRollback rolls an instance whose upgrade failed back to its version before the upgrade.
+	AutoRollback UpgradeFailurePolicy = "AutoRollback"
+)
+
+// UpgradeFailurePolicyFlagUsage is the help text of the --upgrade-failure-policy flag.
+const UpgradeFailurePolicyFlagUsage = "What happens to an instance whose upgrade fails: 'ManualRollForward' leaves it failed, " +
+	"'AutoRollback' rolls it back to its version before the upgrade. If not set, the server default applies (ManualRollForward). " +
+	"The service provider is responsible for making sure a rollback is safe for their service."
+
+// ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag. An empty value means the flag wasn't
+// set, so nothing is sent and the server default applies.
+func ParseUpgradeFailurePolicy(value string) (*string, error) {
+	switch UpgradeFailurePolicy(value) {
+	case "":
+		return nil, nil
+	case ManualRollForward, AutoRollback:
+		return &value, nil
+	}
+	return nil, fmt.Errorf("invalid upgrade failure policy %q: must be %s or %s", value, ManualRollForward, AutoRollback)
+}
 
 type UpgradeStatus struct {
 	UpgradeID      string `json:"upgrade_id"`
@@ -28,6 +98,9 @@ type UpgradeStatus struct {
 	Skipped        int64  `json:"skipped"`
 	Status         string `json:"status"`
 	NotifyCustomer bool   `json:"notify_customer"`
+	// RolledBack counts the failed instances that were rolled back; they are also counted in Failed
+	RolledBack           *int64  `json:"rolled_back,omitempty"`
+	UpgradeFailurePolicy *string `json:"upgrade_failure_policy,omitempty"`
 }
 
 type Upgrade struct {
@@ -38,6 +111,7 @@ type Upgrade struct {
 	ScheduledDate         *string `json:"scheduled_date,omitempty"`
 	NotifyCustomer        bool    `json:"notify_customer"`
 	MaxConcurrentUpgrades *int    `json:"max_concurrent_upgrades,omitempty"`
+	UpgradeFailurePolicy  *string `json:"upgrade_failure_policy,omitempty"`
 }
 
 type UpgradeStatusDetail struct {

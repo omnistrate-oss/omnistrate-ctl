@@ -1,0 +1,176 @@
+package instance
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
+	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
+	"github.com/stretchr/testify/require"
+)
+
+func TestVersionUpgradeFlags(t *testing.T) {
+	flag := versionUpgradeCmd.Flags().Lookup("upgrade-failure-policy")
+	require.NotNil(t, flag)
+	require.Equal(t, "string", flag.Value.Type())
+	require.Equal(t, "", flag.DefValue)
+	require.NotNil(t, versionUpgradeCmd.Flags().Lookup("upgrade-configuration-override"))
+	require.NotNil(t, versionUpgradeCmd.Flags().Lookup("wait"))
+}
+
+func TestUpgradeConfigurationOverrides(t *testing.T) {
+	require.Nil(t, upgradeConfigurationOverrides("instance-1", nil))
+	require.Nil(t, upgradeConfigurationOverrides("instance-1", map[string]openapiclientfleet.ResourceOneOffPatchConfigurationOverride{}))
+
+	got := upgradeConfigurationOverrides("instance-1", map[string]openapiclientfleet.ResourceOneOffPatchConfigurationOverride{
+		"redis": {HelmChartValues: map[string]interface{}{"replicas": 3}},
+		"web":   {},
+	})
+	require.Equal(t, map[string]interface{}{
+		"instance-1": map[string]interface{}{
+			"redis": map[string]interface{}{"customHelmValues": map[string]interface{}{"replicas": 3}},
+			// An entry without values is sent as it is; the server ignores it
+			"web": map[string]interface{}{"customHelmValues": map[string]interface{}(nil)},
+		},
+	}, got)
+}
+
+func TestInstanceUpgradeError(t *testing.T) {
+	tests := []struct {
+		status  model.InstanceUpgradeStatus
+		reason  string
+		wantErr string
+	}{
+		{status: model.InstanceUpgradeInProgress},
+		{status: model.InstanceUpgradeRollingBack},
+		{status: model.InstanceUpgradeComplete},
+		{status: model.InstanceUpgradeFailed, reason: "pod crashed", wantErr: "the upgrade of instance instance-1 failed (upgrade upgrade-1): pod crashed"},
+		{status: model.InstanceUpgradeRolledBack, reason: "pod crashed", wantErr: "failed and the instance was rolled back to its version before the upgrade (upgrade upgrade-1): pod crashed"},
+		{status: model.InstanceUpgradeRollbackFailed, wantErr: "failed and so did its rollback (upgrade upgrade-1)"},
+		{status: model.InstanceUpgradeSkipped, wantErr: "was skipped"},
+		{status: model.InstanceUpgradeCancelled, wantErr: "was cancelled"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			err := instanceUpgradeError("upgrade-1", "instance-1", instanceUpgrade{Status: tt.status, Reason: tt.reason})
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// fakeUpgradeServer serves an upgrade path whose instance goes through the given statuses, one per poll; the
+// last one repeats. An empty status leaves the instance out, as for a rejected instance.
+func fakeUpgradeServer(t *testing.T, upgradePathStatuses []string, instanceStatuses []string, reasons map[string]string) {
+	t.Helper()
+	var polls atomic.Int64
+	at := func(statuses []string) string {
+		index := int(polls.Load())
+		if index >= len(statuses) {
+			index = len(statuses) - 1
+		}
+		return statuses[index]
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/upgrade-path/upgrade-1"):
+			response := map[string]any{
+				"completedCount": 0, "createdAt": "2026-12-17T00:00:00Z", "failedCount": 0, "inProgressCount": 0,
+				"pendingCount": 0, "productTierId": "pt-1", "releasedAt": "2026-12-17T00:00:00Z", "serviceId": "s-1",
+				"skippedCount": 0, "sourceVersion": "1.0", "sourceVersionName": "1.0", "status": at(upgradePathStatuses),
+				"targetVersion": "2.0", "targetVersionName": "2.0", "totalCount": 1, "type": "ROLLING",
+				"updatedAt": "2026-12-17T00:00:00Z", "upgradePathId": "upgrade-1",
+			}
+			if len(reasons) > 0 {
+				failedInstanceReasons := map[string]any{}
+				for instanceID, reason := range reasons {
+					failedInstanceReasons[instanceID] = map[string]any{"reason": reason}
+				}
+				response["failedInstanceReasons"] = failedInstanceReasons
+				response["statusMessage"] = "All instances failed eligibility checks and no instances were eligible for upgrade"
+			}
+			require.NoError(t, json.NewEncoder(w).Encode(response))
+		case strings.HasSuffix(r.URL.Path, "/upgrade-path/upgrade-1/eligible-instances"):
+			instances := []any{}
+			if status := at(instanceStatuses); status != "" {
+				instances = append(instances, map[string]any{
+					"cloudProviderName": "aws", "cloudProviderRegion": "us-east-1", "createdAt": "2026-12-17T00:00:00Z",
+					"instanceId": "instance-1", "lifecycleStatus": "RUNNING", "orgName": "org", "resourceName": "redis",
+					"status": status, "updatedAt": "2026-12-17T00:00:00Z", "workflowID": "workflow-1",
+				})
+			}
+			polls.Add(1)
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"instances": instances, "productTierId": "pt-1", "serviceId": "s-1", "upgradePathId": "upgrade-1",
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	t.Setenv("OMNISTRATE_HOST", serverURL.Host)
+	t.Setenv("OMNISTRATE_HOST_SCHEME", serverURL.Scheme)
+	t.Setenv("CLIENT_TIMEOUT_IN_SECONDS", "5")
+	t.Setenv("OMNISTRATE_RETRY_MAX", "0")
+
+	interval, timeout := versionUpgradePollInterval, versionUpgradeStartTimeout
+	versionUpgradePollInterval, versionUpgradeStartTimeout = time.Millisecond, time.Second
+	t.Cleanup(func() { versionUpgradePollInterval, versionUpgradeStartTimeout = interval, timeout })
+}
+
+func TestWaitForInstanceUpgradeStart(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("waits until the instance's upgrade starts", func(t *testing.T) {
+		fakeUpgradeServer(t, []string{"IN_PROGRESS"}, []string{"", "PENDING", "IN_PROGRESS"}, nil)
+		upgrade, err := waitForInstanceUpgradeStart(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.NoError(t, err)
+		require.Equal(t, model.InstanceUpgradeInProgress, upgrade.Status)
+	})
+
+	t.Run("a rejected instance is an error with the reason", func(t *testing.T) {
+		fakeUpgradeServer(t, []string{"IN_PROGRESS", "FAILED"}, []string{""}, map[string]string{"instance-1": "instance has a pending upgrade"})
+		_, err := waitForInstanceUpgradeStart(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.EqualError(t, err, "instance instance-1 can't be upgraded (upgrade upgrade-1): instance has a pending upgrade")
+	})
+
+	t.Run("an upgrade that never starts times out", func(t *testing.T) {
+		fakeUpgradeServer(t, []string{"IN_PROGRESS"}, []string{"PENDING"}, nil)
+		_, err := waitForInstanceUpgradeStart(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.ErrorContains(t, err, "timed out waiting for upgrade upgrade-1 of instance instance-1 to start")
+	})
+}
+
+func TestWaitForInstanceUpgradeResult(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("completed", func(t *testing.T) {
+		fakeUpgradeServer(t, []string{"IN_PROGRESS", "COMPLETE"}, []string{"IN_PROGRESS", "COMPLETE"}, nil)
+		upgrade, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.NoError(t, err)
+		require.NoError(t, instanceUpgradeError("upgrade-1", "instance-1", upgrade))
+	})
+
+	t.Run("rolled back is an error with the reason", func(t *testing.T) {
+		fakeUpgradeServer(t, []string{"IN_PROGRESS", "IN_PROGRESS", "PARTIALLY_COMPLETE"},
+			[]string{"IN_PROGRESS", "ROLLING_BACK", "ROLLED_BACK"}, map[string]string{"instance-1": "pod crashed"})
+		upgrade, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.NoError(t, err)
+		require.Equal(t, model.InstanceUpgradeRolledBack, upgrade.Status)
+		require.ErrorContains(t, instanceUpgradeError("upgrade-1", "instance-1", upgrade), "was rolled back to its version before the upgrade (upgrade upgrade-1): pod crashed")
+	})
+}
