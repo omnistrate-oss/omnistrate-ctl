@@ -127,7 +127,19 @@ if [ "$OS" = "windows" ]; then
     
     if curl -L --fail -o "${TEMP_FILE}.zip" "${COMPRESSED_URL}" 2>/dev/null; then
         say_blue "Downloaded compressed version, extracting..."
-        unzip -q "${TEMP_FILE}.zip" -d "${OMNISTRATE_INSTALL_ROOT}/bin/"
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q -o "${TEMP_FILE}.zip" -d "${OMNISTRATE_INSTALL_ROOT}/bin/"
+        elif command -v powershell.exe >/dev/null 2>&1 || command -v powershell >/dev/null 2>&1; then
+            # Git Bash on Windows does not ship unzip; use PowerShell instead
+            PS_BIN="powershell.exe"
+            command -v powershell.exe >/dev/null 2>&1 || PS_BIN="powershell"
+            ZIP_WIN=$(cygpath -w "${TEMP_FILE}.zip" 2>/dev/null || echo "${TEMP_FILE}.zip")
+            DEST_WIN=$(cygpath -w "${OMNISTRATE_INSTALL_ROOT}/bin" 2>/dev/null || echo "${OMNISTRATE_INSTALL_ROOT}/bin")
+            "${PS_BIN}" -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '${ZIP_WIN}' -DestinationPath '${DEST_WIN}' -Force"
+        else
+            >&2 say_red "error: neither unzip nor PowerShell is available to extract ${TEMP_FILE}.zip"
+            exit 1
+        fi
         rm "${TEMP_FILE}.zip"
         mv "${OMNISTRATE_INSTALL_ROOT}/bin/omnistrate-ctl-${OS}-${ARCH}.exe" "${OMNISTRATE_INSTALL_ROOT}/bin/omnistrate-ctl.exe"
         OMNISTRATE_CTL="${OMNISTRATE_INSTALL_ROOT}/bin/omnistrate-ctl.exe"
