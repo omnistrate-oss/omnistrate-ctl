@@ -205,14 +205,14 @@ func TestAccessRequestAuditEventsPresent(t *testing.T) {
 	requestID := "ar-test"
 	events := []openapiclientfleet.FleetAuditEvent{
 		{
-			ResourceName:         "Access request created",
-			Message:              "Access request " + requestID + " was created.",
-			AdditionalProperties: map[string]interface{}{"eventCategory": accessRequestAuditEventCategory},
+			ResourceName:  "Access request created",
+			Message:       "Access request " + requestID + " was created.",
+			EventCategory: openapiclientfleet.PtrString(accessRequestAuditEventCategory),
 		},
 		{
-			ResourceName:         "Access request approved",
-			Message:              "Access request " + requestID + " was approved.",
-			AdditionalProperties: map[string]interface{}{"eventCategory": accessRequestAuditEventCategory},
+			ResourceName:  "Access request approved",
+			Message:       "Access request " + requestID + " was approved.",
+			EventCategory: openapiclientfleet.PtrString(accessRequestAuditEventCategory),
 		},
 	}
 
