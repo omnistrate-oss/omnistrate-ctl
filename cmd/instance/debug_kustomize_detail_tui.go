@@ -10,17 +10,20 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
+	openapiclientv1 "github.com/omnistrate-oss/omnistrate-sdk-go/v1"
 )
 
 const (
 	kustomizeTabAppLogs    = 0
-	kustomizeTabInputVars  = 1
-	kustomizeTabOutputVars = 2
-	kustomizeTabWfErrors   = 3
-	kustomizeNumTabs       = 4
+	kustomizeTabConfig     = 1
+	kustomizeTabInputVars  = 2
+	kustomizeTabOutputVars = 3
+	kustomizeTabWfErrors   = 4
+	kustomizeNumTabs       = 5
 )
 
-var kustomizeTabNames = []string{"App Logs", "Deployment API parameters", "Deployment Output Parameters", "Workflow Events"}
+var kustomizeTabNames = []string{"App Logs", "Kustomize Config", "Deployment API parameters", "Deployment Output Parameters", "Workflow Events"}
 
 func init() {
 	if len(kustomizeTabNames) != kustomizeNumTabs {
@@ -28,12 +31,47 @@ func init() {
 	}
 }
 
-// kustomizeParamsMsg is sent when the Kustomize resource's input and output parameters have been fetched.
+// kustomizeParamsMsg is sent when the Kustomize resource's configuration and its input and output
+// parameters have been fetched.
 type kustomizeParamsMsg struct {
+	config       *KustomizeConfigInfo
 	inputParams  []OperatorInputParam
 	outputParams []OperatorOutputParam
+	configErr    error
 	inputErr     error
 	outputErr    error
+}
+
+// KustomizeConfigInfo is the Kustomize source configured for the resource in the service plan version.
+// It deliberately has no field for the Git access token, so the token can never be rendered or copied.
+type KustomizeConfigInfo struct {
+	RepositoryURL         string `json:"repositoryUrl,omitempty"`
+	ReferenceName         string `json:"referenceName,omitempty"`
+	CommitSHA             string `json:"commitSHA,omitempty"`
+	KustomizePath         string `json:"kustomizePath,omitempty"`
+	DisableReconciliation bool   `json:"disableReconciliation"`
+}
+
+// kustomizeConfigFromResource extracts the Kustomize source from a DescribeResource result, leaving out the
+// Git access token. It returns nil when the resource has no Kustomize configuration.
+func kustomizeConfigFromResource(resource *openapiclientv1.DescribeResourceResult) *KustomizeConfigInfo {
+	if resource == nil {
+		return nil
+	}
+	cfg, ok := resource.GetKustomizeConfigurationOk()
+	if !ok || cfg == nil {
+		return nil
+	}
+	info := &KustomizeConfigInfo{
+		KustomizePath:         cfg.GetKustomizePath(),
+		DisableReconciliation: cfg.GetDisableReconciliation(),
+	}
+	if git, ok := cfg.GetGitConfigurationOk(); ok && git != nil {
+		info.RepositoryURL = git.GetRepositoryUrl()
+		info.ReferenceName = git.GetReferenceName()
+		info.CommitSHA = git.GetCommitSHA()
+	}
+	return info
 }
 
 // kustomizeDetailModel is the detail view opened for a Kustomize resource in the plan DAG.
@@ -45,10 +83,12 @@ type kustomizeDetailModel struct {
 	height    int
 
 	loading   bool
+	configErr error
 	inputErr  error
 	outputErr error
 	spinner   spinner.Model
 
+	config       *KustomizeConfigInfo
 	inputParams  []OperatorInputParam
 	outputParams []OperatorOutputParam
 
@@ -91,6 +131,16 @@ func (m kustomizeDetailModel) fetchKustomizeParams() tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 
+		var config *KustomizeConfigInfo
+		resource, configErr := dataaccess.DescribeResource(
+			ctx, m.debugData.Token,
+			m.debugData.ServiceID, m.node.ID,
+			&m.debugData.ProductTierID, &m.debugData.TierVersion,
+		)
+		if configErr == nil {
+			config = kustomizeConfigFromResource(resource)
+		}
+
 		inputParams, inputErr := fetchInputParams(
 			ctx, m.debugData.Token,
 			m.debugData.ServiceID, m.node.ID,
@@ -106,6 +156,8 @@ func (m kustomizeDetailModel) fetchKustomizeParams() tea.Cmd {
 		)
 
 		return kustomizeParamsMsg{
+			config:       config,
+			configErr:    configErr,
 			inputParams:  inputParams,
 			outputParams: outputParams,
 			inputErr:     inputErr,
@@ -131,6 +183,8 @@ func (m kustomizeDetailModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case kustomizeParamsMsg:
 		m.loading = false
+		m.config = msg.config
+		m.configErr = msg.configErr
 		m.inputErr = msg.inputErr
 		m.outputErr = msg.outputErr
 		m.inputParams = msg.inputParams
@@ -297,6 +351,8 @@ func (m kustomizeDetailModel) tabContent() string {
 	switch m.activeTab {
 	case kustomizeTabAppLogs:
 		return renderAppLogsTab(m.appLogs, appLogsUnavailableMessage(m.debugData, m.node), m.spinner.View(), m.bodyHeight(), m.contentWidth())
+	case kustomizeTabConfig:
+		return m.renderConfigTab()
 	case kustomizeTabInputVars:
 		return m.renderParamTreeTab(kustomizeTabNames[kustomizeTabInputVars], m.inputTree, m.inputCursor, m.inputScroll, m.inputErr)
 	case kustomizeTabOutputVars:
@@ -305,6 +361,57 @@ func (m kustomizeDetailModel) tabContent() string {
 		return renderResourceWorkflowEventsTab(m.debugData, m.node, m.wfErrors, m.bodyHeight(), m.contentWidth(), m.spinner.View())
 	}
 	return ""
+}
+
+func (m kustomizeDetailModel) renderConfigTab() string {
+	if m.loading {
+		return fmt.Sprintf("\n  %s Fetching kustomize config...", m.spinner.View())
+	}
+	if m.configErr != nil {
+		errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+		return fmt.Sprintf("\n  %s\n", errStyle.Render(fmt.Sprintf("Error fetching kustomize config: %v", m.configErr)))
+	}
+	dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	if m.config == nil {
+		return fmt.Sprintf("\n  %s\n", dimStyle.Render("No Kustomize configuration found for this resource."))
+	}
+
+	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("255"))
+	keyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("117"))
+	valStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
+	rowStyle := lipgloss.NewStyle().MaxWidth(max(m.contentWidth()-4, 1))
+
+	notSet := dimStyle.Render("not set")
+	value := func(v string) string {
+		if v == "" {
+			return notSet
+		}
+		return valStyle.Render(v)
+	}
+	commit := value(m.config.CommitSHA)
+	if m.config.CommitSHA == "" {
+		commit = dimStyle.Render("not pinned (uses the latest commit on the reference)")
+	}
+	reconciliation := valStyle.Render("enabled")
+	if m.config.DisableReconciliation {
+		reconciliation = valStyle.Render("disabled")
+	}
+
+	rows := []struct{ key, val string }{
+		{"Repository URL", value(m.config.RepositoryURL)},
+		{"Reference", value(m.config.ReferenceName)},
+		{"Pinned commit", commit},
+		{"Kustomize path", value(m.config.KustomizePath)},
+		{"Drift reconciliation", reconciliation},
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "  %s\n", headerStyle.Render("Kustomize Config"))
+	fmt.Fprintf(&b, "  %s\n\n", dimStyle.Render(fmt.Sprintf("As configured in plan version %s. This is not necessarily what is deployed.", m.debugData.TierVersion)))
+	for _, row := range rows {
+		fmt.Fprintf(&b, "  %s\n", rowStyle.Render(fmt.Sprintf("%s %s", keyStyle.Render(fmt.Sprintf("%-21s", row.key+":")), row.val)))
+	}
+	return b.String()
 }
 
 func (m kustomizeDetailModel) renderParamTreeTab(title string, tree []outputNode, cursor, scroll int, fetchErr error) string {
@@ -316,6 +423,10 @@ func (m kustomizeDetailModel) renderFooter() string {
 	switch m.activeTab {
 	case kustomizeTabAppLogs:
 		text = appLogsFooterHelp(m.appLogs, true)
+	case kustomizeTabConfig:
+		if m.config != nil {
+			text = "y: copy  " + text
+		}
 	case kustomizeTabInputVars:
 		if len(m.inputTree) > 0 {
 			text = "↑↓: navigate  y: copy  " + text
@@ -335,6 +446,11 @@ func (m kustomizeDetailModel) copyableContent() string {
 	switch m.activeTab {
 	case kustomizeTabAppLogs:
 		return m.appLogs.copyText()
+	case kustomizeTabConfig:
+		if m.config == nil {
+			return ""
+		}
+		params = m.config
 	case kustomizeTabInputVars:
 		if len(m.inputParams) == 0 {
 			return ""

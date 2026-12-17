@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
+	openapiclientv1 "github.com/omnistrate-oss/omnistrate-sdk-go/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,6 +29,7 @@ func newTestKustomizeDAG(data DebugData) dagModel {
 func TestKustomizeTabNames(t *testing.T) {
 	require.Equal(t, kustomizeNumTabs, len(kustomizeTabNames))
 	require.Equal(t, "App Logs", kustomizeTabNames[kustomizeTabAppLogs])
+	require.Equal(t, "Kustomize Config", kustomizeTabNames[kustomizeTabConfig])
 	require.Equal(t, "Deployment API parameters", kustomizeTabNames[kustomizeTabInputVars])
 	require.Equal(t, "Deployment Output Parameters", kustomizeTabNames[kustomizeTabOutputVars])
 	require.Equal(t, "Workflow Events", kustomizeTabNames[kustomizeTabWfErrors])
@@ -316,4 +318,73 @@ func TestKustomizeWorkflowEventsEmptyState(t *testing.T) {
 	m = updated.(kustomizeDetailModel)
 	require.Empty(t, m.wfErrors.modalText)
 	require.Empty(t, m.copyableContent())
+}
+
+func testKustomizeResource(token string) *openapiclientv1.DescribeResourceResult {
+	git := openapiclientv1.NewGitConfiguration("refs/heads/master", "https://github.com/example/specs.git")
+	git.SetAccessToken(token)
+	git.SetUserName("deploy-bot")
+	cfg := openapiclientv1.NewKustomizeConfiguration("/e2e/original/kustomize")
+	cfg.SetGitConfiguration(*git)
+	return &openapiclientv1.DescribeResourceResult{KustomizeConfiguration: cfg}
+}
+
+func TestKustomizeConfigFromResource(t *testing.T) {
+	require.Nil(t, kustomizeConfigFromResource(nil))
+	require.Nil(t, kustomizeConfigFromResource(&openapiclientv1.DescribeResourceResult{}))
+
+	resource := testKustomizeResource("super-secret-token")
+	resource.KustomizeConfiguration.GitConfiguration.SetCommitSHA("abc123")
+	resource.KustomizeConfiguration.SetDisableReconciliation(true)
+
+	info := kustomizeConfigFromResource(resource)
+	require.Equal(t, &KustomizeConfigInfo{
+		RepositoryURL:         "https://github.com/example/specs.git",
+		ReferenceName:         "refs/heads/master",
+		CommitSHA:             "abc123",
+		KustomizePath:         "/e2e/original/kustomize",
+		DisableReconciliation: true,
+	}, info)
+}
+
+func TestKustomizeConfigTabRendersConfigWithoutToken(t *testing.T) {
+	m := newKustomizeDetailModel(PlanDAGNode{ID: "r1", Key: "web", Type: "Kustomize"}, DebugData{TierVersion: "1.0"})
+	m.width = 140
+	m.height = 30
+	updatedAny, _ := m.Update(kustomizeParamsMsg{config: kustomizeConfigFromResource(testKustomizeResource("super-secret-token"))})
+	m = updatedAny.(kustomizeDetailModel)
+	m.activeTab = kustomizeTabConfig
+
+	view := m.View()
+	require.Contains(t, view, "https://github.com/example/specs.git")
+	require.Contains(t, view, "refs/heads/master")
+	require.Contains(t, view, "not pinned")
+	require.Contains(t, view, "/e2e/original/kustomize")
+	require.Contains(t, view, "Drift reconciliation")
+	require.Contains(t, view, "plan version 1.0")
+	require.Contains(t, view, "y: copy")
+	require.NotContains(t, view, "super-secret-token")
+
+	copied := m.copyableContent()
+	require.Contains(t, copied, "kustomizePath")
+	require.NotContains(t, copied, "super-secret-token")
+	require.NotContains(t, copied, "accessToken")
+}
+
+func TestKustomizeConfigTabErrorAndEmptyStates(t *testing.T) {
+	m := newKustomizeDetailModel(PlanDAGNode{ID: "r1", Key: "web", Type: "Kustomize"}, DebugData{})
+	m.width = 140
+	m.height = 30
+	m.activeTab = kustomizeTabConfig
+	require.Contains(t, m.View(), "Fetching kustomize config")
+
+	updatedAny, _ := m.Update(kustomizeParamsMsg{configErr: errors.New("describe failed")})
+	m = updatedAny.(kustomizeDetailModel)
+	require.Contains(t, m.View(), "Error fetching kustomize config: describe failed")
+	require.Empty(t, m.copyableContent())
+
+	updatedAny, _ = m.Update(kustomizeParamsMsg{})
+	m = updatedAny.(kustomizeDetailModel)
+	require.Contains(t, m.View(), "No Kustomize configuration found")
+	require.NotContains(t, m.View(), "y: copy")
 }
