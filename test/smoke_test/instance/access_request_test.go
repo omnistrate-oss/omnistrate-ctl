@@ -186,8 +186,9 @@ func accessRequestIDFromServiceAccountUsername(username string) string {
 func accessRequestAuditEventsPresent(events []openapiclientfleet.FleetAuditEvent, requestID string) (created, approved bool) {
 	for eventIndex := range events {
 		event := &events[eventIndex]
-		eventCategory, ok := event.AdditionalProperties["eventCategory"].(string)
-		if !ok || eventCategory != accessRequestAuditEventCategory || !strings.Contains(event.Message, requestID) {
+		// eventCategory is a typed field since omnistrate-sdk-go v0.1.2, so it is
+		// no longer kept in AdditionalProperties.
+		if event.GetEventCategory() != accessRequestAuditEventCategory || !strings.Contains(event.Message, requestID) {
 			continue
 		}
 		switch event.ResourceName {
