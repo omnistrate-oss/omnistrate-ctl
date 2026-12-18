@@ -39,7 +39,7 @@ omnistrate-ctl upgrade [instance-id] --version=2.0 --max-concurrent-upgrades=5
       --max-concurrent-upgrades int     Maximum number of concurrent upgrades (1-25). If 0 or not specified, uses system default.
       --notify-customer                 Enable customer notifications for the upgrade
       --scheduled-date string           Specify the scheduled date for the upgrade.
-      --upgrade-failure-policy string   What happens to an instance whose upgrade fails: 'ManualRollForward' leaves it failed, 'AutoRollback' rolls it back to its version before the upgrade. If not set, the server default applies (ManualRollForward). The service provider is responsible for making sure a rollback is safe for their service.
+      --upgrade-failure-policy string   What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, AutoRollback rolls it back to its previous version
       --version string                  Specify the version number to upgrade to. Use 'latest' to upgrade to the latest version. Use 'preferred' to upgrade to the preferred version. Use either this flag or the --version-name flag to upgrade to a specific version.
       --version-name string             Specify the version name to upgrade to. Use either this flag or the --version flag to upgrade to a specific version.
 ```

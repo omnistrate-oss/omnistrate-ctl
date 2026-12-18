@@ -71,9 +71,8 @@ const (
 )
 
 // UpgradeFailurePolicyFlagUsage is the help text of the --upgrade-failure-policy flag.
-const UpgradeFailurePolicyFlagUsage = "What happens to an instance whose upgrade fails: 'ManualRollForward' leaves it failed, " +
-	"'AutoRollback' rolls it back to its version before the upgrade. If not set, the server default applies (ManualRollForward). " +
-	"The service provider is responsible for making sure a rollback is safe for their service."
+const UpgradeFailurePolicyFlagUsage = "What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, " +
+	"AutoRollback rolls it back to its previous version"
 
 // ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag. An empty value means the flag wasn't
 // set, so nothing is sent and the server default applies.
