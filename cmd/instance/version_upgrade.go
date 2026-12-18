@@ -8,6 +8,7 @@ import (
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
 	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 	errors2 "github.com/pkg/errors"
@@ -24,6 +25,9 @@ omnistrate-ctl instance version-upgrade instance-abcd1234 --upgrade-configuratio
 
 # Issue a version upgrade and wait for completion with progress tracking
 omnistrate-ctl instance version-upgrade instance-abcd1234 --upgrade-configuration-override /path/to/config.yaml --target-tier-version 3.0 --wait
+
+# Issue a version upgrade that rolls the instance back to its current version if the upgrade fails
+omnistrate-ctl instance version-upgrade instance-abcd1234 --target-tier-version 3.0 --upgrade-failure-policy AutoRollback --wait
 
 # [HELM ONLY] Use generate-configuration with a target tier version to generate a default deployment instance configuration file based on the current helm values as well as the proposed helm values for the target tier version
 omnistrate-ctl instance version-upgrade instance-abcd1234 --existing-configuration existing-config.yaml --proposed-configuration proposed-config.yaml --generate-configuration --target-tier-version 3.0
@@ -57,6 +61,7 @@ func init() {
 	versionUpgradeCmd.Flags().Bool("generate-configuration", false, "Generate a default configuration file based on current helm values and proposed helm values for the target tier version."+
 		"This will not perform an upgrade, but will generate a configuration file that can be used for the upgrade.")
 	versionUpgradeCmd.Flags().Bool("wait", false, "Wait for upgrade to complete and show progress")
+	versionUpgradeCmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
 
 	versionUpgradeCmd.Args = cobra.ExactArgs(1) // Require exactly one argument (i.e. instance ID)
 
@@ -109,6 +114,17 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	upgradeFailurePolicyFlag, err := cmd.Flags().GetString("upgrade-failure-policy")
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+	upgradeFailurePolicy, err := model.ParseUpgradeFailurePolicy(upgradeFailurePolicyFlag)
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+
 	output, err := cmd.Flags().GetString("output")
 	if err != nil {
 		utils.PrintError(err)
@@ -149,7 +165,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	if spinner != nil {
 		spinner.UpdateMessage("Looking up deployment instance")
 	}
-	serviceID, environmentID, _, _, err := getInstance(cmd.Context(), token, instanceID)
+	serviceID, environmentID, productTierID, _, err := getInstance(cmd.Context(), token, instanceID)
 	if err != nil {
 		utils.HandleSpinnerError(spinner, sm, err)
 		return err
@@ -304,20 +320,47 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Issue one-off patch
-	err = dataaccess.OneOffPatchResourceInstance(cmd.Context(), token,
+	sourceVersion, err := instanceTierVersion(cmd.Context(), token, serviceID, environmentID, instanceID)
+	if err != nil {
+		utils.HandleSpinnerError(spinner, sm, err)
+		return err
+	}
+
+	// Upgrade the instance through an upgrade path of its own, without notifying the customer, as the one-off
+	// patch did
+	upgradePathID, err := dataaccess.CreateUpgradePath(cmd.Context(), token,
 		serviceID,
-		environmentID,
-		instanceID,
-		resourceOverrideConfig,
+		productTierID,
+		sourceVersion,
 		targetTierVersion,
+		nil,
+		[]string{instanceID},
+		false,
+		nil,
+		upgradeFailurePolicy,
+		upgradeConfigurationOverrides(instanceID, resourceOverrideConfig),
 	)
 	if err != nil {
 		utils.HandleSpinnerError(spinner, sm, err)
 		return err
 	}
 
+	// The eligibility checks run after the upgrade is created, so wait until the instance's upgrade starts or
+	// the instance is rejected, under the same spinner message
+	started, err := waitForInstanceUpgradeStart(cmd.Context(), token, serviceID, productTierID, upgradePathID, instanceID)
+	if err == nil {
+		err = instanceUpgradeError(upgradePathID, instanceID, started)
+	}
+	if err != nil {
+		utils.HandleSpinnerError(spinner, sm, err)
+		return err
+	}
+
+	policyWarning := dataaccess.CheckUpgradeFailurePolicy(cmd.Context(), token, serviceID, productTierID, upgradePathID, upgradeFailurePolicy)
 	utils.HandleSpinnerSuccess(spinner, sm, "Successfully initiated version upgrade for deployment instance")
+	if policyWarning != "" {
+		fmt.Fprintln(os.Stderr, "Warning: "+policyWarning)
+	}
 
 	// Search for the instance to get updated details
 	searchRes, err := dataaccess.SearchInventory(cmd.Context(), token, fmt.Sprintf("resourceinstance:%s", instanceID))
@@ -343,14 +386,18 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	// Display workflow resource-wise data if output is not JSON and wait flag is enabled
 	if output != "json" && waitFlag {
 		fmt.Println("🔄 Deployment progress...")
-		err = DisplayWorkflowResourceDataWithSpinners(cmd.Context(), token, formattedInstance.InstanceID, "upgrade")
+		// The progress shows the instance's latest update workflow. It is only a display: the result is the
+		// status of this upgrade, which also covers a rollback after a failed update.
+		_ = DisplayWorkflowResourceDataWithSpinners(cmd.Context(), token, formattedInstance.InstanceID, "upgrade")
+		result, err := waitForInstanceUpgradeResult(cmd.Context(), token, serviceID, productTierID, upgradePathID, instanceID)
+		if err == nil {
+			err = instanceUpgradeError(upgradePathID, instanceID, result)
+		}
 		if err != nil {
-			// Handle spinner error if deployment monitoring fails
 			fmt.Fprintln(os.Stderr, "❌ Deployment failed")
 			return err
-		} else {
-			fmt.Println("✅ Deployment successful")
 		}
+		fmt.Println("✅ Deployment successful")
 	}
 
 	return nil

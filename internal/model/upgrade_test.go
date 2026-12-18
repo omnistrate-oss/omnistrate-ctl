@@ -1,0 +1,59 @@
+package model
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseUpgradeFailurePolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    *string
+		wantErr string
+	}{
+		{name: "not set sends nothing", value: "", want: nil},
+		{name: "manual roll forward", value: "ManualRollForward", want: new("ManualRollForward")},
+		{name: "auto rollback", value: "AutoRollback", want: new("AutoRollback")},
+		{name: "wrong case", value: "autorollback", wantErr: `invalid upgrade failure policy "autorollback"`},
+		{name: "unknown", value: "Retry", wantErr: "must be ManualRollForward or AutoRollback"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseUpgradeFailurePolicy(tt.value)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestInstanceUpgradeStatus(t *testing.T) {
+	tests := []struct {
+		status     InstanceUpgradeStatus
+		hasStarted bool
+		isFinal    bool
+	}{
+		{status: "", hasStarted: false, isFinal: false},
+		{status: InstanceUpgradePending, hasStarted: false, isFinal: false},
+		{status: InstanceUpgradeScheduled, hasStarted: false, isFinal: false},
+		{status: InstanceUpgradeInProgress, hasStarted: true, isFinal: false},
+		{status: InstanceUpgradeRollingBack, hasStarted: true, isFinal: false},
+		{status: InstanceUpgradeComplete, hasStarted: true, isFinal: true},
+		{status: InstanceUpgradeFailed, hasStarted: true, isFinal: true},
+		{status: InstanceUpgradeRolledBack, hasStarted: true, isFinal: true},
+		{status: InstanceUpgradeRollbackFailed, hasStarted: true, isFinal: true},
+		{status: InstanceUpgradeSkipped, hasStarted: true, isFinal: true},
+		{status: InstanceUpgradeCancelled, hasStarted: true, isFinal: true},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			require.Equal(t, tt.hasStarted, tt.status.HasStarted())
+			require.Equal(t, tt.isFinal, tt.status.IsFinal())
+		})
+	}
+}

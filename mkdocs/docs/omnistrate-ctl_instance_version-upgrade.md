@@ -22,6 +22,9 @@ omnistrate-ctl instance version-upgrade instance-abcd1234 --upgrade-configuratio
 # Issue a version upgrade and wait for completion with progress tracking
 omnistrate-ctl instance version-upgrade instance-abcd1234 --upgrade-configuration-override /path/to/config.yaml --target-tier-version 3.0 --wait
 
+# Issue a version upgrade that rolls the instance back to its current version if the upgrade fails
+omnistrate-ctl instance version-upgrade instance-abcd1234 --target-tier-version 3.0 --upgrade-failure-policy AutoRollback --wait
+
 # [HELM ONLY] Use generate-configuration with a target tier version to generate a default deployment instance configuration file based on the current helm values as well as the proposed helm values for the target tier version
 omnistrate-ctl instance version-upgrade instance-abcd1234 --existing-configuration existing-config.yaml --proposed-configuration proposed-config.yaml --generate-configuration --target-tier-version 3.0
 
@@ -46,6 +49,7 @@ omnistrate-ctl instance version-upgrade instance-abcd1234 --existing-configurati
       --proposed-configuration string           Path to write the proposed configuration to (optional, used with --generate-configuration)
       --target-tier-version string              Target tier version for the version upgrade
       --upgrade-configuration-override string   YAML file containing upgrade configuration override
+      --upgrade-failure-policy string           What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, AutoRollback rolls it back to its previous version
       --wait                                    Wait for upgrade to complete and show progress
 ```
 
