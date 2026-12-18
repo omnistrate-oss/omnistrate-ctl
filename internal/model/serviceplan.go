@@ -77,3 +77,24 @@ type Resource struct {
 	L7LoadBalancerConfiguration any    `json:"l7_load_balancer_configuration,omitempty"`
 	OperatorCRDConfiguration    any    `json:"operator_crd_configuration,omitempty"`
 }
+
+// BuildWarning is a problem that a build found in a service plan spec. Each
+// one would stop a workflow run. The build succeeds and returns it, or fails
+// on it when --strict is set.
+type BuildWarning struct {
+	Code         string `json:"code,omitempty"`
+	ResourceName string `json:"resource_name,omitempty"`
+	Verb         string `json:"verb,omitempty"`
+	Task         string `json:"task,omitempty"`
+	Template     string `json:"template,omitempty"`
+	Field        string `json:"field,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+// ServicePlanVersionWithWarnings is the JSON output of a build or a release:
+// the service plan version and the build warnings. Warnings is an empty list
+// when the build found no problems.
+type ServicePlanVersionWithWarnings struct {
+	ServicePlanVersion
+	Warnings []BuildWarning `json:"warnings"`
+}
