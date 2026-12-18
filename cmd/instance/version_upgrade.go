@@ -346,10 +346,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	}
 
 	// The eligibility checks run after the upgrade is created, so wait until the instance's upgrade starts or
-	// the instance is rejected
-	if spinner != nil {
-		spinner.UpdateMessage(fmt.Sprintf("Waiting for upgrade %s to start", upgradePathID))
-	}
+	// the instance is rejected, under the same spinner message
 	started, err := waitForInstanceUpgradeStart(cmd.Context(), token, serviceID, productTierID, upgradePathID, instanceID)
 	if err == nil {
 		err = instanceUpgradeError(upgradePathID, instanceID, started)
@@ -360,7 +357,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	}
 
 	policyWarning := dataaccess.CheckUpgradeFailurePolicy(cmd.Context(), token, serviceID, productTierID, upgradePathID, upgradeFailurePolicy)
-	utils.HandleSpinnerSuccess(spinner, sm, fmt.Sprintf("Successfully initiated version upgrade %s for deployment instance", upgradePathID))
+	utils.HandleSpinnerSuccess(spinner, sm, "Successfully initiated version upgrade for deployment instance")
 	if policyWarning != "" {
 		fmt.Fprintln(os.Stderr, "Warning: "+policyWarning)
 	}
@@ -398,7 +395,6 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "❌ Deployment failed")
-			utils.PrintError(err)
 			return err
 		}
 		fmt.Println("✅ Deployment successful")

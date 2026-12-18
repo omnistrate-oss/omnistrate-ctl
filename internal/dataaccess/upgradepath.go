@@ -12,7 +12,7 @@ import (
 
 // CreateUpgradePath creates an upgrade path for the given instances. upgradeFailurePolicy and
 // configurationOverrides (instance ID -> resource key -> {"customHelmValues": ...}) are sent only when set.
-func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sourceVersion, targetVersion string, scheduledDate *string, instanceIDs []string, notifyCustomer bool, maxConcurrentUpgrades *int, upgradeFailurePolicy *string, configurationOverrides map[string]interface{}) (string, error) {
+func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sourceVersion, targetVersion string, scheduledDate *string, instanceIDs []string, notifyCustomer bool, maxConcurrentUpgrades *int, upgradeFailurePolicy *string, configurationOverrides model.UpgradeConfigurationOverrides) (string, error) {
 	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
 	apiClient := getFleetClient()
 
@@ -25,6 +25,15 @@ func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sou
 		additionalProperties["maxConcurrentUpgrades"] = *maxConcurrentUpgrades
 	}
 
+	// The SDK types configurationOverrides as free-form JSON, so the typed overrides are passed as its values
+	var overrides map[string]interface{}
+	if len(configurationOverrides) > 0 {
+		overrides = make(map[string]interface{}, len(configurationOverrides))
+		for instanceID, instanceOverrides := range configurationOverrides {
+			overrides[instanceID] = instanceOverrides
+		}
+	}
+
 	req := apiClient.InventoryApiAPI.InventoryApiCreateUpgradePath(ctxWithToken, serviceID, productTierID).
 		CreateUpgradePathRequest2(openapiclientfleet.CreateUpgradePathRequest2{
 			SourceVersion: sourceVersion,
@@ -34,7 +43,7 @@ func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sou
 				"INSTANCE_IDS": instanceIDs,
 			},
 			UpgradeFailurePolicy:   upgradeFailurePolicy,
-			ConfigurationOverrides: configurationOverrides,
+			ConfigurationOverrides: overrides,
 			AdditionalProperties:   additionalProperties,
 		})
 

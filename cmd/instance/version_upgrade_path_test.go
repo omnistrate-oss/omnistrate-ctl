@@ -33,11 +33,11 @@ func TestUpgradeConfigurationOverrides(t *testing.T) {
 		"redis": {HelmChartValues: map[string]interface{}{"replicas": 3}},
 		"web":   {},
 	})
-	require.Equal(t, map[string]interface{}{
-		"instance-1": map[string]interface{}{
-			"redis": map[string]interface{}{"customHelmValues": map[string]interface{}{"replicas": 3}},
+	require.Equal(t, model.UpgradeConfigurationOverrides{
+		"instance-1": {
+			"redis": {CustomHelmValues: map[string]interface{}{"replicas": 3}},
 			// An entry without values is sent as it is; the server ignores it
-			"web": map[string]interface{}{"customHelmValues": map[string]interface{}(nil)},
+			"web": {},
 		},
 	}, got)
 }

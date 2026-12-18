@@ -70,6 +70,17 @@ const (
 	AutoRollback UpgradeFailurePolicy = "AutoRollback"
 )
 
+// ResourceConfigurationOverride is the configuration override for one resource of an instance in an upgrade.
+type ResourceConfigurationOverride struct {
+	CustomHelmValues map[string]interface{} `json:"customHelmValues"`
+}
+
+// InstanceConfigurationOverrides is an instance's configuration overrides in an upgrade, by resource key.
+type InstanceConfigurationOverrides map[string]ResourceConfigurationOverride
+
+// UpgradeConfigurationOverrides is an upgrade's configuration overrides, by instance ID.
+type UpgradeConfigurationOverrides map[string]InstanceConfigurationOverrides
+
 // UpgradeFailurePolicyFlagUsage is the help text of the --upgrade-failure-policy flag.
 const UpgradeFailurePolicyFlagUsage = "What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, " +
 	"AutoRollback rolls it back to its previous version"

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
 	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,14 +108,14 @@ func TestCreateUpgradePath_SendsPolicyAndOverrides(t *testing.T) {
 	tests := []struct {
 		name                   string
 		upgradeFailurePolicy   *string
-		configurationOverrides map[string]interface{}
+		configurationOverrides model.UpgradeConfigurationOverrides
 	}{
 		{name: "not set", upgradeFailurePolicy: nil, configurationOverrides: nil},
 		{
 			name:                 "auto rollback with overrides",
 			upgradeFailurePolicy: new("AutoRollback"),
-			configurationOverrides: map[string]interface{}{
-				"instance-1": map[string]interface{}{"redis": map[string]interface{}{"customHelmValues": map[string]interface{}{"replicas": 3}}},
+			configurationOverrides: model.UpgradeConfigurationOverrides{
+				"instance-1": {"redis": {CustomHelmValues: map[string]interface{}{"replicas": 3}}},
 			},
 		},
 	}

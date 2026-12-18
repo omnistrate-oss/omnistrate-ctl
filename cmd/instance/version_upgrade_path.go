@@ -21,18 +21,17 @@ var (
 	versionUpgradeStartTimeout = 10 * time.Minute
 )
 
-// upgradeConfigurationOverrides converts the version-upgrade override file, resource key to Helm values, into an
-// upgrade path's configurationOverrides for one instance: instance ID to resource key to customHelmValues. It
-// returns nil when there are no overrides, so none are sent.
-func upgradeConfigurationOverrides(instanceID string, resourceOverrides map[string]openapiclientfleet.ResourceOneOffPatchConfigurationOverride) map[string]interface{} {
+// upgradeConfigurationOverrides converts the version-upgrade override file, resource key to Helm values, into the
+// upgrade's configuration overrides for one instance. It returns nil when there are no overrides, so none are sent.
+func upgradeConfigurationOverrides(instanceID string, resourceOverrides map[string]openapiclientfleet.ResourceOneOffPatchConfigurationOverride) model.UpgradeConfigurationOverrides {
 	if len(resourceOverrides) == 0 {
 		return nil
 	}
-	byResourceKey := make(map[string]interface{}, len(resourceOverrides))
+	instanceOverrides := make(model.InstanceConfigurationOverrides, len(resourceOverrides))
 	for resourceKey, override := range resourceOverrides {
-		byResourceKey[resourceKey] = map[string]interface{}{"customHelmValues": override.HelmChartValues}
+		instanceOverrides[resourceKey] = model.ResourceConfigurationOverride{CustomHelmValues: override.HelmChartValues}
 	}
-	return map[string]interface{}{instanceID: byResourceKey}
+	return model.UpgradeConfigurationOverrides{instanceID: instanceOverrides}
 }
 
 // instanceTierVersion returns the product tier version the instance is on, which is the upgrade's source version.
