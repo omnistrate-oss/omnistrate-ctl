@@ -20,6 +20,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
 
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/buildwarnings"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
@@ -134,6 +135,7 @@ func init() {
 
 	// Force create version set flag
 	BuildFromRepoCmd.Flags().Bool("force-create-service-plan-version", false, "Force create a new service plan version on release.")
+	BuildFromRepoCmd.Flags().Bool("strict", false, "Fail the build when it finds a problem that would stop a workflow run. Without it, the build succeeds and prints the problems as warnings to stderr")
 
 	// Platform flag
 	BuildFromRepoCmd.Flags().StringArray("platforms", []string{"linux/amd64"}, "Specify the platforms to build for. Use the format: --platforms linux/amd64 --platforms linux/arm64. Default is linux/amd64.")
@@ -241,6 +243,12 @@ func runBuildFromRepo(cmd *cobra.Command, args []string) error {
 
 	// Get force-create-service-plan-version flag
 	forceCreateServicePlanVersion, err := cmd.Flags().GetBool("force-create-service-plan-version")
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+
+	strict, err := cmd.Flags().GetBool("strict")
 	if err != nil {
 		utils.PrintError(err)
 		return err
@@ -386,6 +394,7 @@ func runBuildFromRepo(cmd *cobra.Command, args []string) error {
 		envVars,
 		platforms,
 		forceCreateServicePlanVersion,
+		strict,
 	)
 
 	if err != nil {
@@ -625,7 +634,7 @@ func runBuildFromRepo(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func BuildServiceFromRepository(cmd *cobra.Command, ctx context.Context, token, serviceName, releaseDescription string, resetPAT, dryRun, skipDockerBuild, skipServiceBuild bool, deploymentType, awsAccountID, gcpProjectID, gcpProjectNumber, azureSubscriptionID, azureTenantID string, sm utils.SpinnerManager, file string, envVars, platforms []string, forceCreateServicePlanVersion bool) (serviceID, devEnvironmentID, devPlanID string, undefinedResources map[string]string, err error) {
+func BuildServiceFromRepository(cmd *cobra.Command, ctx context.Context, token, serviceName, releaseDescription string, resetPAT, dryRun, skipDockerBuild, skipServiceBuild bool, deploymentType, awsAccountID, gcpProjectID, gcpProjectNumber, azureSubscriptionID, azureTenantID string, sm utils.SpinnerManager, file string, envVars, platforms []string, forceCreateServicePlanVersion, strict bool) (serviceID, devEnvironmentID, devPlanID string, undefinedResources map[string]string, err error) {
 
 	// Step 0: Validate user is currently logged in
 	spinner := sm.AddSpinner("Checking if user is logged in")
@@ -1399,7 +1408,8 @@ x-omnistrate-image-registry-attributes:
 	}
 
 	// Build the service
-	serviceID, devEnvironmentID, devPlanID, undefinedResources, _, err = BuildService(
+	var apiWarnings []openapiclient.BuildWarning
+	serviceID, devEnvironmentID, devPlanID, undefinedResources, _, apiWarnings, err = BuildService(
 		ctx,
 		fileData,
 		token,
@@ -1414,6 +1424,7 @@ x-omnistrate-image-registry-attributes:
 		releaseDescriptionPtr,
 		false,
 		forceCreateServicePlanVersion,
+		strict,
 	)
 	if err != nil {
 		utils.HandleSpinnerError(spinner, sm, err)
@@ -1422,6 +1433,9 @@ x-omnistrate-image-registry-attributes:
 
 	spinner.UpdateMessage(fmt.Sprintf("Building service from the compose spec: built service %s (service ID: %s)", serviceNameToUse, serviceID))
 	spinner.Complete()
+
+	// Print the build warnings to stderr, so that they do not mix with the result.
+	buildwarnings.Print(os.Stderr, buildwarnings.FromAPI(apiWarnings))
 
 	return serviceID, devEnvironmentID, devPlanID, undefinedResources, nil
 

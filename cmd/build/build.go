@@ -15,6 +15,7 @@ import (
 
 	"github.com/compose-spec/compose-go/loader"
 	"github.com/compose-spec/compose-go/types"
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/buildwarnings"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
@@ -67,6 +68,9 @@ omnistrate-ctl build --spec-type ServicePlanSpec --file spec.yaml --product-name
 # Build service from image in dev environment
 omnistrate-ctl build --image docker.io/mysql:5.7 --product-name MySQL --env-var "MYSQL_ROOT_PASSWORD=password" --env-var "MYSQL_DATABASE=mydb"
 
+# Build service with service specification and fail the build if a workflow would fail to render at run time
+omnistrate-ctl build --spec-type ServicePlanSpec --file spec.yaml --product-name "My Service" --release-as-preferred --strict
+
 # Build service with private image in dev environment
 omnistrate-ctl build --image docker.io/namespace/my-image:v1.2 --product-name "My Service" --image-registry-auth-username username --image-registry-auth-password password --env-var KEY1:VALUE1 --env-var KEY2:VALUE2
 `
@@ -83,12 +87,14 @@ Below info served as service plan identifiers:
   - service plan name (the name field of x-omnistrate-service-plan tag in compose spec file, required)
 If the identifiers match an existing service plan, it will update that plan. Otherwise, it'll create a new service plan. 
 
+When the build releases a service plan, it renders every system and custom workflow of the plan with sample values and checks each one the way a workflow run does. A problem that would stop a run, such as an unresolved reference, an unsupported resource flag or an Argo expression template, is reported as a warning, and the build succeeds. In text output the warnings go to stderr. In JSON output (-o json) they are in the "warnings" list, which is empty when there are none. Use --strict to fail the build on these warnings instead; the failed build releases nothing and exits with a non-zero status.
+
 This command has an interactive mode. In this mode, you can choose to promote the service plan to production by interacting with the prompts.`
 )
 
 // BuildCmd represents the build command
 var BuildCmd = &cobra.Command{
-	Use:          "build [--file=file] [--spec-type=spec-type] [--product-name=service-name] [--description=service-description] [--service-logo-url=service-logo-url] [--environment=environment-name] [--environment-type=environment-type] [--release] [--release-as-preferred] [--no-release-as-preferred] [--release-description=release-description][--interactive] [--image=image-url] [--image-registry-auth-username=username] [--image-registry-auth-password=password] [--env-var=\"key=var\"]",
+	Use:          "build [--file=file] [--spec-type=spec-type] [--product-name=service-name] [--description=service-description] [--service-logo-url=service-logo-url] [--environment=environment-name] [--environment-type=environment-type] [--release] [--release-as-preferred] [--no-release-as-preferred] [--release-description=release-description] [--strict] [--interactive] [--image=image-url] [--image-registry-auth-username=username] [--image-registry-auth-password=password] [--env-var=\"key=var\"]",
 	Short:        "Build Services from image, compose spec or service plan spec",
 	Long:         buildLong,
 	Example:      buildExample,
@@ -111,6 +117,7 @@ func init() {
 	BuildCmd.Flags().StringP("release-name", "", "", "Custom description of the release version. Deprecated: use --release-description instead")
 	BuildCmd.Flags().StringP("release-description", "", "", "Used together with --release or --release-as-preferred flag. Provide a description for the release version")
 	BuildCmd.Flags().BoolP("force-create-service-plan-version", "", false, "Force create a new service plan version on release.")
+	BuildCmd.Flags().Bool("strict", false, "Fail the build when it finds a problem that would stop a workflow run. Without it, the build succeeds and reports the problems as warnings")
 	BuildCmd.Flags().BoolP("interactive", "i", false, "Interactive mode")
 
 	// Deprecated flags
@@ -282,6 +289,10 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	forceCreateServicePlanVersion, err := cmd.Flags().GetBool("force-create-service-plan-version")
+	if err != nil {
+		return err
+	}
+	strict, err := cmd.Flags().GetBool("strict")
 	if err != nil {
 		return err
 	}
@@ -654,10 +665,11 @@ func runBuild(cmd *cobra.Command, args []string) error {
 
 	var undefinedResources map[string]string
 	var isNewVersionCreated bool
+	var apiWarnings []openapiclient.BuildWarning
 	if buildProgress != nil {
 		spinner1 = buildProgress.StartFinalizing()
 	}
-	ServiceID, EnvironmentID, ProductTierID, undefinedResources, isNewVersionCreated, err = BuildService(
+	ServiceID, EnvironmentID, ProductTierID, undefinedResources, isNewVersionCreated, apiWarnings, err = BuildService(
 		cmd.Context(),
 		fileData,
 		token,
@@ -672,11 +684,13 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		releaseNamePtr,
 		dryRun,
 		forceCreateServicePlanVersion,
+		strict,
 	)
 	if err != nil {
 		utils.HandleSpinnerError(spinner1, sm1, err)
 		return err
 	}
+	warnings := buildwarnings.FromAPI(apiWarnings)
 	if buildProgress != nil {
 		buildProgress.CompleteFinalizing()
 	}
@@ -716,14 +730,20 @@ func runBuild(cmd *cobra.Command, args []string) error {
 		servicePlanDetails.VersionSetStatus = versionDetails.Status
 	}
 
+	// JSON output carries the build warnings, and returns early.
+	if output == "json" {
+		return utils.PrintTextTableJsonOutput(output, model.ServicePlanVersionWithWarnings{
+			ServicePlanVersion: servicePlanDetails,
+			Warnings:           warnings,
+		})
+	}
+
 	if err = utils.PrintTextTableJsonOutput(output, servicePlanDetails); err != nil {
 		return err
 	}
 
-	// Return early if output is json
-	if output == "json" {
-		return nil
-	}
+	// Print the build warnings to stderr, so that they do not mix with the result.
+	buildwarnings.Print(os.Stderr, warnings)
 
 	// Print warning if there are any undefined resources
 	if len(undefinedResources) > 0 {
@@ -896,14 +916,17 @@ func runBuild(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// BuildService builds a service from a spec. It returns the build warnings:
+// problems that would stop a workflow run. With strict, the build fails on
+// them instead.
 func BuildService(ctx context.Context, fileData []byte, token, name, specType string, description, serviceLogoURL, environment, environmentType *string, release,
-	releaseAsPreferred bool, releaseName *string, dryRun bool, forceCreateNewServicePlanVersion bool) (serviceID string, environmentID string, productTierID string, undefinedResources map[string]string, isNewVersionCreated bool, err error) {
+	releaseAsPreferred bool, releaseName *string, dryRun bool, forceCreateNewServicePlanVersion bool, strict bool) (serviceID string, environmentID string, productTierID string, undefinedResources map[string]string, isNewVersionCreated bool, warnings []openapiclient.BuildWarning, err error) {
 	if name == "" {
-		return "", "", "", make(map[string]string), false, errors.New("name is required")
+		return "", "", "", make(map[string]string), false, nil, errors.New("name is required")
 	}
 
 	if specType == "" {
-		return "", "", "", make(map[string]string), false, errors.New("specType is required")
+		return "", "", "", make(map[string]string), false, nil, errors.New("specType is required")
 	}
 
 	switch specType {
@@ -920,17 +943,18 @@ func BuildService(ctx context.Context, fileData []byte, token, name, specType st
 			ReleaseVersionName:               releaseName,
 			Dryrun:                           utils.ToPtr(dryRun),
 			ForceCreateNewServicePlanVersion: utils.ToPtr(forceCreateNewServicePlanVersion),
+			Strict:                           utils.ToPtr(strict),
 		}
 
 		buildRes, err := dataaccess.BuildServiceFromServicePlanSpec(ctx, token, request)
 		if err != nil {
-			return "", "", "", make(map[string]string), false, err
+			return "", "", "", make(map[string]string), false, nil, err
 		}
 		if buildRes == nil {
-			return "", "", "", make(map[string]string), false, errors.New("empty response from server")
+			return "", "", "", make(map[string]string), false, nil, errors.New("empty response from server")
 		}
 
-		return buildRes.GetServiceID(), buildRes.GetServiceEnvironmentID(), buildRes.GetProductTierID(), buildRes.GetUndefinedResources(), buildRes.GetIsNewServicePlanVersionCreated(), nil
+		return buildRes.GetServiceID(), buildRes.GetServiceEnvironmentID(), buildRes.GetProductTierID(), buildRes.GetUndefinedResources(), buildRes.GetIsNewServicePlanVersionCreated(), buildRes.Warnings, nil
 
 	case DockerComposeSpecType:
 		// Load the YAML content
@@ -957,7 +981,7 @@ func BuildService(ctx context.Context, fileData []byte, token, name, specType st
 		// Convert config volumes to configs
 		var modified bool
 		if project, modified, err = convertVolumesToConfigs(project); err != nil {
-			return "", "", "", make(map[string]string), false, err
+			return "", "", "", make(map[string]string), false, nil, err
 		}
 
 		// Convert the project back to YAML, in case it was modified
@@ -978,7 +1002,7 @@ func BuildService(ctx context.Context, fileData []byte, token, name, specType st
 				var configFileContent []byte
 				configFileContent, err = os.ReadFile(filepath.Clean(config.File))
 				if err != nil {
-					return "", "", "", make(map[string]string), false, err
+					return "", "", "", make(map[string]string), false, nil, err
 				}
 
 				configsTemp[configName] = base64.StdEncoding.EncodeToString(configFileContent)
@@ -994,7 +1018,7 @@ func BuildService(ctx context.Context, fileData []byte, token, name, specType st
 				var fileContent []byte
 				fileContent, err = os.ReadFile(filepath.Clean(secret.File))
 				if err != nil {
-					return "", "", "", make(map[string]string), false, err
+					return "", "", "", make(map[string]string), false, nil, err
 				}
 				secretsTemp[secretName] = base64.StdEncoding.EncodeToString(fileContent)
 			}
@@ -1015,20 +1039,21 @@ func BuildService(ctx context.Context, fileData []byte, token, name, specType st
 			Secrets:                          secrets,
 			Dryrun:                           utils.ToPtr(dryRun),
 			ForceCreateNewServicePlanVersion: utils.ToPtr(forceCreateNewServicePlanVersion),
+			Strict:                           utils.ToPtr(strict),
 		}
 
 		buildRes, err := dataaccess.BuildServiceFromComposeSpec(ctx, token, request)
 		if err != nil {
-			return "", "", "", make(map[string]string), false, err
+			return "", "", "", make(map[string]string), false, nil, err
 		}
 		if buildRes == nil {
-			return "", "", "", make(map[string]string), false, errors.New("empty response from server")
+			return "", "", "", make(map[string]string), false, nil, errors.New("empty response from server")
 		}
 
-		return buildRes.GetServiceID(), buildRes.GetServiceEnvironmentID(), buildRes.GetProductTierID(), buildRes.GetUndefinedResources(), buildRes.GetIsNewServicePlanVersionCreated(), nil
+		return buildRes.GetServiceID(), buildRes.GetServiceEnvironmentID(), buildRes.GetProductTierID(), buildRes.GetUndefinedResources(), buildRes.GetIsNewServicePlanVersionCreated(), buildRes.Warnings, nil
 
 	default:
-		return "", "", "", make(map[string]string), false, errors.New("invalid spec type")
+		return "", "", "", make(map[string]string), false, nil, errors.New("invalid spec type")
 	}
 }
 

@@ -2,12 +2,15 @@ package serviceplan
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/buildwarnings"
 
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
 	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 	"github.com/spf13/cobra"
@@ -34,6 +37,7 @@ func newReleaseCmd(commandPath string) *cobra.Command {
 	cmd.Flags().String("release-description", "", "Set custom release description for this release version")
 	cmd.Flags().Bool("release-as-preferred", false, "Release the service plan as preferred")
 	cmd.Flags().Bool("dryrun", false, "Perform a dry run without making any changes")
+	cmd.Flags().Bool("strict", false, "Fail the release when the build finds a problem that would stop a workflow run. Without it, the release succeeds and prints the problems as warnings")
 	cmd.Flags().StringP("environment", "", "", "Environment name. Use this flag with service name and plan name to release the service plan in a specific environment")
 
 	cmd.Flags().StringP("service-id", "", "", "Service ID. Required if service name is not provided")
@@ -48,6 +52,7 @@ func runRelease(cmd *cobra.Command, args []string) error {
 	releaseDescription, _ := cmd.Flags().GetString("release-description")
 	releaseAsPreferred, _ := cmd.Flags().GetBool("release-as-preferred")
 	dryRun, _ := cmd.Flags().GetBool("dryrun")
+	strict, _ := cmd.Flags().GetBool("strict")
 	output, _ := cmd.Flags().GetString("output")
 	serviceID, _ := cmd.Flags().GetString("service-id")
 	planID, _ := cmd.Flags().GetString("plan-id")
@@ -105,7 +110,7 @@ func runRelease(cmd *cobra.Command, args []string) error {
 	serviceAPIID := serviceModel.ServiceApiId
 
 	// Release service plan
-	err = dataaccess.ReleaseServicePlan(cmd.Context(), token, serviceID, serviceAPIID, planID, getReleaseDescription(releaseDescription), releaseAsPreferred, dryRun)
+	apiWarnings, err := dataaccess.ReleaseServicePlan(cmd.Context(), token, serviceID, serviceAPIID, planID, getReleaseDescription(releaseDescription), releaseAsPreferred, dryRun, strict)
 	if err != nil {
 		spinner.Error()
 		sm.Stop()
@@ -141,11 +146,20 @@ func runRelease(cmd *cobra.Command, args []string) error {
 
 	// Format output
 	formattedServicePlan := formatServicePlanVersion(targetServicePlan, false)
+	warnings := buildwarnings.FromAPI(apiWarnings)
 
-	// Print output
+	// Print output. JSON output carries the warnings; other formats print them
+	// to stderr so that they do not mix with the result.
+	if output == "json" {
+		return utils.PrintTextTableJsonOutput(output, model.ServicePlanVersionWithWarnings{
+			ServicePlanVersion: formattedServicePlan,
+			Warnings:           warnings,
+		})
+	}
 	if err = utils.PrintTextTableJsonOutput(output, formattedServicePlan); err != nil {
 		return err
 	}
+	buildwarnings.Print(os.Stderr, warnings)
 
 	return nil
 }

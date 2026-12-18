@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/buildwarnings"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
 
 	"golang.org/x/text/cases"
@@ -715,6 +716,7 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 			[]string{},
 			platforms,
 			false,
+			false,
 		)
 		if err != nil {
 			utils.HandleSpinnerError(spinner, sm, err)
@@ -786,7 +788,8 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		serviceID, environmentID, planID, undefinedResources, _, err = build.BuildService(
+		var apiWarnings []openapiclient.BuildWarning
+		serviceID, environmentID, planID, undefinedResources, _, apiWarnings, err = build.BuildService(
 			cmd.Context(),
 			processedData,
 			token,
@@ -801,12 +804,15 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 			nil,
 			dryRun,
 			false,
+			false,
 		)
 		if err != nil {
 			utils.HandleSpinnerError(spinner, sm, err)
 			wrapAndPrintServiceBuildError(err)
 			return err
 		}
+		// Print the build warnings to stderr, so that they do not mix with the result.
+		buildwarnings.Print(os.Stderr, buildwarnings.FromAPI(apiWarnings))
 
 	}
 

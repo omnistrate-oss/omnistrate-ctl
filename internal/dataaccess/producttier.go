@@ -45,17 +45,20 @@ func DescribeProductTier(ctx context.Context, token, serviceID, productTierID st
 	return res, nil
 }
 
-func ReleaseServicePlan(ctx context.Context, token, serviceID, serviceAPIID, productTierID string, versionSetName *string, isPreferred, dryrun bool) error {
+// ReleaseServicePlan releases a service plan and returns the build warnings of
+// the release. With strict, the release fails on the warnings instead.
+func ReleaseServicePlan(ctx context.Context, token, serviceID, serviceAPIID, productTierID string, versionSetName *string, isPreferred, dryrun, strict bool) ([]openapiclientv1.BuildWarning, error) {
 	ctxWithToken := context.WithValue(ctx, openapiclientv1.ContextAccessToken, token)
 	apiClient := getV1Client()
 
-	r, err := apiClient.ServiceApiApiAPI.ServiceApiApiReleaseServiceAPI(ctxWithToken, serviceID, serviceAPIID).
+	res, r, err := apiClient.ServiceApiApiAPI.ServiceApiApiReleaseServiceAPI(ctxWithToken, serviceID, serviceAPIID).
 		ReleaseServiceAPIRequest2(openapiclientv1.ReleaseServiceAPIRequest2{
 			ProductTierId:  utils.ToPtr(productTierID),
 			VersionSetName: versionSetName,
 			VersionSetType: utils.ToPtr("Major"),
 			IsPreferred:    utils.ToPtr(isPreferred),
 			DryRun:         utils.ToPtr(dryrun),
+			Strict:         utils.ToPtr(strict),
 		}).Execute()
 	defer func() {
 		if r != nil {
@@ -63,9 +66,12 @@ func ReleaseServicePlan(ctx context.Context, token, serviceID, serviceAPIID, pro
 		}
 	}()
 	if err != nil {
-		return handleV1Error(err)
+		return nil, handleV1Error(err)
 	}
-	return nil
+	if res == nil {
+		return nil, nil
+	}
+	return res.Warnings, nil
 }
 
 func DescribePendingChanges(ctx context.Context, token, serviceID, serviceAPIID, productTierID string) (*openapiclientv1.DescribePendingChangesResult, error) {
