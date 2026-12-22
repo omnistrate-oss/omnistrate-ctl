@@ -117,6 +117,34 @@ func ChangeUpgradePathTargetVersion(ctx context.Context, token, serviceID, produ
 	return resp, nil
 }
 
+// ChangeUpgradePathUpgradePolicy changes the upgrade policy of an upgrade path that is scheduled for later and
+// hasn't started. A nil setting is not sent, so the server keeps its current value.
+func ChangeUpgradePathUpgradePolicy(ctx context.Context, token, serviceID, productTierID, upgradePathID string, upgradeFailurePolicy *string) (*openapiclientfleet.UpgradePath, error) {
+	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
+	apiClient := getFleetClient()
+
+	req := apiClient.InventoryApiAPI.InventoryApiChangeUpgradePathUpgradePolicy(
+		ctxWithToken,
+		serviceID,
+		productTierID,
+		upgradePathID,
+	).ChangeUpgradePathUpgradePolicyRequest2(openapiclientfleet.ChangeUpgradePathUpgradePolicyRequest2{
+		UpgradeFailurePolicy: upgradeFailurePolicy,
+	})
+
+	resp, r, err := req.Execute()
+	defer func() {
+		if r != nil {
+			_ = r.Body.Close()
+		}
+	}()
+	if err != nil {
+		return nil, handleFleetError(err)
+	}
+
+	return resp, nil
+}
+
 func DescribeUpgradePath(ctx context.Context, token, serviceID, productTierID, upgradePathID string) (*openapiclientfleet.UpgradePath, error) {
 	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
 	apiClient := getFleetClient()

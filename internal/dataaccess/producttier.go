@@ -49,7 +49,7 @@ func ReleaseServicePlan(ctx context.Context, token, serviceID, serviceAPIID, pro
 	ctxWithToken := context.WithValue(ctx, openapiclientv1.ContextAccessToken, token)
 	apiClient := getV1Client()
 
-	r, err := apiClient.ServiceApiApiAPI.ServiceApiApiReleaseServiceAPI(ctxWithToken, serviceID, serviceAPIID).
+	_, r, err := apiClient.ServiceApiApiAPI.ServiceApiApiReleaseServiceAPI(ctxWithToken, serviceID, serviceAPIID).
 		ReleaseServiceAPIRequest2(openapiclientv1.ReleaseServiceAPIRequest2{
 			ProductTierId:  utils.ToPtr(productTierID),
 			VersionSetName: versionSetName,

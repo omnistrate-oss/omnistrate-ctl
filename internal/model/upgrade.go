@@ -17,7 +17,7 @@ const (
 	Cancelled  UpgradePathStatus = "CANCELLED"
 	Skipped    UpgradePathStatus = "SKIPPED"
 	Verifying  UpgradePathStatus = "VERIFYING"
-	// PartiallyComplete is an Auto Rollback upgrade that ended with at least one instance rolled back or failed
+	// PartiallyComplete is an upgrade where some instances completed and some failed or were rolled back
 	PartiallyComplete UpgradePathStatus = "PARTIALLY_COMPLETE"
 )
 
