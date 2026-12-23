@@ -128,6 +128,9 @@ func TestManagedArtifactNormalization(t *testing.T) {
 	status, err = normalizeSyncStatus("manual")
 	require.NoError(t, err)
 	require.Equal(t, "MANUAL", status)
+	status, err = normalizeSyncStatus("deprecated")
+	require.NoError(t, err)
+	require.Equal(t, "DEPRECATED", status)
 
 	_, err = normalizeSyncStatus("cancelled")
 	require.Error(t, err)
