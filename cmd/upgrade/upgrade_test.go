@@ -3,6 +3,7 @@ package upgrade
 import (
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -11,7 +12,7 @@ func TestUpgradeCommands(t *testing.T) {
 	require.Equal(t, "Upgrade Instance Deployments to a newer or older version", Cmd.Short)
 
 	// Check that subcommands are registered
-	subCommands := []string{"list", "describe", "create", "change-target-version"}
+	subCommands := []string{"list", "describe", "create", "change-target-version", "change-upgrade-policy"}
 	actualCommands := make([]string, 0)
 	for _, cmd := range Cmd.Commands() {
 		actualCommands = append(actualCommands, cmd.Name())
@@ -23,7 +24,7 @@ func TestUpgradeCommands(t *testing.T) {
 
 func TestUpgradeCommandFlags(t *testing.T) {
 	// Verify flags on the root upgrade command
-	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades"}
+	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades", "upgrade-failure-policy"}
 	for _, flagName := range flags {
 		flag := Cmd.Flags().Lookup(flagName)
 		require.NotNil(t, flag, "Expected flag %s not found on upgrade command", flagName)
@@ -35,7 +36,7 @@ func TestCreateCommandFlags(t *testing.T) {
 	require.Equal(t, "Create an upgrade path for one or more instances", createCmd.Short)
 
 	// Check flags
-	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades"}
+	flags := []string{"version", "version-name", "scheduled-date", "notify-customer", "max-concurrent-upgrades", "upgrade-failure-policy"}
 	for _, flagName := range flags {
 		flag := createCmd.Flags().Lookup(flagName)
 		require.NotNil(t, flag, "Expected flag %s not found on create command", flagName)
@@ -109,4 +110,52 @@ func TestChangeTargetVersionCommandFlags(t *testing.T) {
 	}
 
 	require.True(t, cmdFound, "Expected command change-target-version not found; found %s", cmdName)
+}
+
+func TestChangeUpgradePolicyCommandFlags(t *testing.T) {
+	var cmdFound bool
+	for _, cmd := range Cmd.Commands() {
+		if cmd.Name() != "change-upgrade-policy" {
+			continue
+		}
+		cmdFound = true
+
+		require.Equal(t, "change-upgrade-policy <upgrade-path-id>", cmd.Use)
+		require.Equal(t, "Change the upgrade policy of a scheduled upgrade path", cmd.Short)
+		require.True(t, cmd.SilenceUsage)
+
+		serviceIDFlag := cmd.Flags().Lookup("service-id")
+		require.NotNil(t, serviceIDFlag)
+		require.Equal(t, "s", serviceIDFlag.Shorthand)
+
+		productTierIDFlag := cmd.Flags().Lookup("product-tier-id")
+		require.NotNil(t, productTierIDFlag)
+		require.Equal(t, "p", productTierIDFlag.Shorthand)
+
+		policyFlag := cmd.Flags().Lookup("upgrade-failure-policy")
+		require.NotNil(t, policyFlag)
+		require.Empty(t, policyFlag.Shorthand)
+		require.Empty(t, policyFlag.DefValue, "an unset policy must not be sent")
+		break
+	}
+
+	require.True(t, cmdFound, "Expected command change-upgrade-policy not found")
+}
+
+func TestChangeUpgradePolicyRejectsNoSetting(t *testing.T) {
+	for _, policy := range []string{"", "ManualRollback"} {
+		cmd := &cobra.Command{}
+		cmd.Flags().String("service-id", "s-test", "")
+		cmd.Flags().String("product-tier-id", "pt-test", "")
+		cmd.Flags().String("upgrade-failure-policy", policy, "")
+		cmd.Flags().String("output", "json", "")
+
+		err := runChangeUpgradePolicy(cmd, []string{"upgrade-test"})
+		require.Error(t, err, "policy %q", policy)
+		if policy == "" {
+			require.ErrorIs(t, err, errNoUpgradePolicySetting)
+		} else {
+			require.ErrorContains(t, err, "invalid upgrade failure policy")
+		}
+	}
 }

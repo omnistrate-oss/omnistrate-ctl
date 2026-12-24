@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
@@ -50,6 +51,7 @@ func init() {
 	Cmd.AddCommand(listCmd)
 	Cmd.AddCommand(describeCmd)
 	Cmd.AddCommand(changeTargetVersionCmd)
+	Cmd.AddCommand(changeUpgradePolicyCmd)
 	Cmd.AddCommand(status.Cmd)
 	Cmd.AddCommand(manageupgradelifecycle.CancelCmd)
 	Cmd.AddCommand(manageupgradelifecycle.ResumeCmd)
@@ -64,6 +66,7 @@ func init() {
 	Cmd.Flags().StringP("scheduled-date", "", "", "Specify the scheduled date for the upgrade.")
 	Cmd.Flags().Bool("notify-customer", false, "Enable customer notifications for the upgrade")
 	Cmd.Flags().IntP("max-concurrent-upgrades", "", 0, "Maximum number of concurrent upgrades (1-25). If 0 or not specified, uses system default.")
+	Cmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
 }
 
 type Args struct {
@@ -74,6 +77,7 @@ type Args struct {
 	NotifyCustomer        bool
 	ScheduledDate         *string
 	MaxConcurrentUpgrades *int
+	UpgradeFailurePolicy  string // empty when the flag isn't set
 }
 
 var UpgradePathIDs []string
@@ -129,6 +133,17 @@ func run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		maxConcurrentUpgradesPtr = &maxConcurrentUpgrades
+	}
+
+	upgradeFailurePolicyFlag, err := cmd.Flags().GetString("upgrade-failure-policy")
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+	upgradeFailurePolicy, err := model.ParseUpgradeFailurePolicy(upgradeFailurePolicyFlag)
+	if err != nil {
+		utils.PrintError(err)
+		return err
 	}
 
 	// Validate input arguments
@@ -279,6 +294,7 @@ func run(cmd *cobra.Command, args []string) error {
 			ScheduledDate:         scheduledDate,
 			NotifyCustomer:        notifyCustomer,
 			MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
+			UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 		}] == nil {
 			upgrades[Args{
 				ServiceID:             serviceID,
@@ -288,6 +304,7 @@ func run(cmd *cobra.Command, args []string) error {
 				ScheduledDate:         scheduledDate,
 				NotifyCustomer:        notifyCustomer,
 				MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
+				UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 			}] = &Res{
 				InstanceIDs: make([]string, 0),
 			}
@@ -301,6 +318,7 @@ func run(cmd *cobra.Command, args []string) error {
 			ScheduledDate:         scheduledDate,
 			NotifyCustomer:        notifyCustomer,
 			MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
+			UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 		}].InstanceIDs = append(upgrades[Args{
 			ServiceID:             serviceID,
 			ProductTierID:         productTierID,
@@ -309,10 +327,12 @@ func run(cmd *cobra.Command, args []string) error {
 			ScheduledDate:         scheduledDate,
 			NotifyCustomer:        notifyCustomer,
 			MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
+			UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 		}].InstanceIDs, instanceID)
 	}
 
 	// Create upgrade path
+	var policyWarnings []string
 	UpgradePathIDs = make([]string, 0)
 	for upgradeArgs, upgradeRes := range upgrades {
 		upgradePathID, err := dataaccess.CreateUpgradePath(
@@ -326,6 +346,8 @@ func run(cmd *cobra.Command, args []string) error {
 			upgradeRes.InstanceIDs,
 			upgradeArgs.NotifyCustomer,
 			upgradeArgs.MaxConcurrentUpgrades,
+			upgradeFailurePolicy,
+			nil,
 		)
 		if err != nil {
 			utils.HandleSpinnerError(spinner, sm, err)
@@ -333,10 +355,16 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 
 		upgrades[upgradeArgs].UpgradePathID = upgradePathID
+		if warning := dataaccess.CheckUpgradeFailurePolicy(cmd.Context(), token, upgradeArgs.ServiceID, upgradeArgs.ProductTierID, upgradePathID, upgradeFailurePolicy); warning != "" {
+			policyWarnings = append(policyWarnings, warning)
+		}
 		UpgradePathIDs = append(UpgradePathIDs, upgradePathID)
 	}
 
 	utils.HandleSpinnerSuccess(spinner, sm, "Upgrade scheduled successfully")
+	for _, warning := range policyWarnings {
+		fmt.Fprintln(os.Stderr, "Warning: "+warning)
+	}
 
 	// Print output
 	formattedUpgrades := make([]model.Upgrade, 0)
@@ -349,6 +377,7 @@ func run(cmd *cobra.Command, args []string) error {
 			NotifyCustomer:        upgradeArgs.NotifyCustomer,
 			ScheduledDate:         upgradeArgs.ScheduledDate,
 			MaxConcurrentUpgrades: upgradeArgs.MaxConcurrentUpgrades,
+			UpgradeFailurePolicy:  upgradeFailurePolicy,
 		}
 
 		formattedUpgrades = append(formattedUpgrades, formattedUpgrade)

@@ -54,6 +54,46 @@ func Test_upgrade_change_target_version(t *testing.T) {
 	require.Equal(t, "90.0", captured.body["targetVersion"])
 }
 
+func Test_upgrade_change_upgrade_policy(t *testing.T) {
+	testutils.SmokeTest(t)
+
+	captured := &changeTargetVersionCapture{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/2022-09-01-00/signin":
+			handleSmokeSignin(t, w, r)
+		case "/2022-09-01-00/fleet/service/s-test/productTier/pt-test/upgrade-path/upgrade-test/upgrade-policy":
+			captured.method = r.Method
+			captured.auth = r.Header.Get("Authorization")
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&captured.body))
+
+			response := changeTargetVersionResponse()
+			response["upgradeFailurePolicy"] = "AutoRollback"
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			require.NoError(t, json.NewEncoder(w).Encode(response))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	pointSmokeClientAt(t, server)
+	t.Setenv("OMNISTRATE_API_KEY", "om_test_key")
+
+	cmd.RootCmd.SetArgs([]string{
+		"upgrade", "change-upgrade-policy", "upgrade-test",
+		"--service-id", "s-test",
+		"--product-tier-id", "pt-test",
+		"--upgrade-failure-policy", "AutoRollback",
+		"--output", "json",
+	})
+	require.NoError(t, cmd.RootCmd.ExecuteContext(context.Background()))
+
+	require.Equal(t, http.MethodPost, captured.method)
+	require.Equal(t, "Bearer fake-jwt-for-testing", captured.auth)
+	require.Equal(t, map[string]any{"upgradeFailurePolicy": "AutoRollback"}, captured.body)
+}
+
 type changeTargetVersionCapture struct {
 	method string
 	auth   string
