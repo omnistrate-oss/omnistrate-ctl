@@ -56,6 +56,13 @@ func TestDeploymentCell_ToTableView_AdoptedClusterUsesKeyAsID(t *testing.T) {
 	assert.Equal(t, "custom-key-abc", view.ID, "adopted clusters (non-dataplane- key) should use Key as ID")
 }
 
+func TestDeploymentCell_ToTableView_ProvisionerCell(t *testing.T) {
+	view := DeploymentCell{Key: "provisioner-us-east-1-1735000000", ID: "hc-provisioner", Role: ptr("Provisioner")}.ToTableView()
+	assert.Equal(t, "hc-provisioner", view.ID, "provisioner cells keep their ID")
+	assert.Equal(t, "Provisioner", view.Role)
+	assert.Equal(t, "-", DeploymentCell{Key: "dataplane-test"}.ToTableView().Role)
+}
+
 func TestDeploymentCell_ToDescribeTableView_ManagedArtifactVersions(t *testing.T) {
 	currentVersion := "r0000020"
 	effectiveVersion := "r0000021"

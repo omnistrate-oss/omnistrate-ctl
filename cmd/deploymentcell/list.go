@@ -23,6 +23,7 @@ var listCmd = &cobra.Command{
 func init() {
 	listCmd.Flags().StringP("account-config-id", "a", "", "Filter by account config ID")
 	listCmd.Flags().StringP("region-id", "r", "", "Filter by region ID")
+	listCmd.Flags().Bool("include-provisioner-cells", false, "Also list provisioner cells")
 }
 
 func runList(cmd *cobra.Command, args []string) error {
@@ -35,6 +36,12 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 
 	regionID, err := cmd.Flags().GetString("region-id")
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+
+	includeProvisionerCells, err := cmd.Flags().GetBool("include-provisioner-cells")
 	if err != nil {
 		utils.PrintError(err)
 		return err
@@ -61,7 +68,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		regionIDPtr = &regionID
 	}
 
-	hostClusters, err := dataaccess.ListHostClusters(ctx, token, accountConfigIDPtr, regionIDPtr)
+	hostClusters, err := dataaccess.ListHostClusters(ctx, token, accountConfigIDPtr, regionIDPtr, includeProvisionerCells)
 	if err != nil {
 		utils.PrintError(err)
 		return err
