@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"testing"
 
 	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
@@ -69,6 +70,35 @@ func TestDescribeHostClusterNotFoundClassification(t *testing.T) {
 			_, err = DescribeHostCluster(t.Context(), "test-token", "hc-test")
 			require.Error(t, err)
 			assert.Equal(t, tc.notFound, IsHostClusterNotFound(err))
+		})
+	}
+}
+
+func TestListHostClustersProvisionerClusters(t *testing.T) {
+	for _, include := range []bool{false, true} {
+		t.Run(strconv.FormatBool(include), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/2022-09-01-00/fleet/host-clusters", r.URL.Path)
+				// The param is sent only when provisioner cells are requested.
+				assert.Equal(t, include, r.URL.Query().Has("includeProvisionerClusters"))
+				if include {
+					assert.Equal(t, "true", r.URL.Query().Get("includeProvisionerClusters"))
+				}
+				assert.Equal(t, "ac-test", r.URL.Query().Get("accountConfigId"))
+				assert.Equal(t, "r-test", r.URL.Query().Get("regionId"))
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"hostClusters": []any{}, "token": ""}))
+			}))
+			t.Cleanup(server.Close)
+			serverURL, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			t.Setenv("OMNISTRATE_HOST", serverURL.Host)
+			t.Setenv("OMNISTRATE_HOST_SCHEME", serverURL.Scheme)
+			t.Setenv("OMNISTRATE_RETRY_MAX", "0")
+
+			_, err = ListHostClusters(t.Context(), "test-token", new("ac-test"), new("r-test"), include)
+			require.NoError(t, err)
 		})
 	}
 }

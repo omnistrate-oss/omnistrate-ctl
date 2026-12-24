@@ -13,9 +13,10 @@ omnistrate-ctl deployment-cell list [flags]
 ### Options
 
 ```
-  -a, --account-config-id string   Filter by account config ID
-  -h, --help                       help for list
-  -r, --region-id string           Filter by region ID
+  -a, --account-config-id string    Filter by account config ID
+  -h, --help                        help for list
+      --include-provisioner-cells   Also list provisioner cells
+  -r, --region-id string            Filter by region ID
 ```
 
 ### Options inherited from parent commands
