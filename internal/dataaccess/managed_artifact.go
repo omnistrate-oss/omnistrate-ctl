@@ -249,8 +249,8 @@ func DescribeManagedArtifactSync(ctx context.Context, token, syncID string) (*mo
 	return &result, nil
 }
 
-// RefreshManagedArtifactSyncStatus verifies a customer-populated MANUAL sync
-// destination without starting a platform copy.
+// RefreshManagedArtifactSyncStatus verifies a customer-populated MANUAL,
+// FAILED, or DEPRECATED sync destination without starting a platform copy.
 func RefreshManagedArtifactSyncStatus(ctx context.Context, token, syncID string) (*model.ManagedArtifactSync, error) {
 	if strings.TrimSpace(syncID) == "" {
 		return nil, fmt.Errorf("sync ID is required")

@@ -2,6 +2,7 @@ package managedartifact
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
@@ -50,12 +51,12 @@ var syncDescribeCmd = &cobra.Command{
 
 var syncCopyCmd = &cobra.Command{
 	Use:   "copy [flags]",
-	Short: "Copy and optionally sign a MANUAL or FAILED managed artifact sync",
+	Short: "Copy and optionally sign a MANUAL, FAILED, or DEPRECATED managed artifact sync",
 	Long: `Fetch the server-authored copy plan and copy every artifact by digest to the persisted destination prefix in the destination ECR registry. Every artifact is copied to a staging tag first; the optional customer vetter then runs for every artifact, followed by the optional signer. Canonical and immutable version tags are published only after both hooks succeed for every artifact, and staging tags are then removed. After a successful copy, the command asks the control plane to refresh the sync status and prints the result; use 'sync refresh-status' to request destination verification again.
 
 Hooks run directly without a shell, receive one JSON object on stdin, and inherit AWS_PROFILE, AWS_REGION, and AWS_DEFAULT_REGION for the selected destination. With --aws-profile, hooks also receive the profile's resolved credentials as AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_SESSION_TOKEN in place of any inherited AWS credential variables, so they authenticate as the same identity as the copy. The JSON includes artifactKey, sourceRef, destinationRef, destinationDigest, destinationRegion, and awsProfile. Hook output is written to stderr.
 
-The sync must be MANUAL, or FAILED with a copy plan in 'sync describe'. A FAILED sync stays FAILED with its recorded failure until verification finds every artifact, and then becomes READY.
+The sync must be MANUAL, or FAILED or DEPRECATED with a copy plan in 'sync describe'. A DEPRECATED sync's artifacts were removed from the destination by the registry cleanup. A FAILED or DEPRECATED sync keeps its status and recorded reason until verification finds every artifact, and then becomes READY.
 
 Re-running the command is safe: artifacts whose version tag already references the planned digest are skipped, including their hooks. Source registries are read with local Docker credentials. Repository policies that grant other accounts pull access are not managed by this command.`,
 	Example:      "omnistrate-ctl managed-artifact sync copy --id spabs-123 --aws-profile customer-prod --vetter ./vet-artifact --signer ./sign-artifact",
@@ -66,8 +67,8 @@ Re-running the command is safe: artifacts whose version tag already references t
 
 var syncRefreshStatusCmd = &cobra.Command{
 	Use:          "refresh-status [flags]",
-	Short:        "Verify a customer-populated MANUAL or FAILED sync destination",
-	Long:         `Refresh the status of one private MANUAL or FAILED sync after the customer copies its artifacts. The control plane only verifies the existing destination and never starts a platform copy. A complete destination transitions to READY; an incomplete destination keeps its status with per-artifact results, and a FAILED sync also keeps its recorded failure. Requests for any other status are rejected.`,
+	Short:        "Verify a customer-populated MANUAL, FAILED, or DEPRECATED sync destination",
+	Long:         `Refresh the status of one private MANUAL, FAILED, or DEPRECATED sync after the customer copies its artifacts. The control plane only verifies the existing destination and never starts a platform copy. A complete destination transitions to READY; an incomplete destination keeps its status with per-artifact results, and a FAILED or DEPRECATED sync also keeps its recorded reason. Requests for any other status are rejected.`,
 	Example:      "omnistrate-ctl managed-artifact sync refresh-status --id spabs-123",
 	Args:         cobra.NoArgs,
 	RunE:         runSyncRefreshStatus,
@@ -77,7 +78,7 @@ var syncRefreshStatusCmd = &cobra.Command{
 var syncReconcileCmd = &cobra.Command{
 	Use:          "reconcile [flags]",
 	Short:        "Run one platform push for a private managed artifact sync",
-	Long:         `Run one platform-managed copy and verification for a private MANUAL, FAILED, SKIPPED, or READY sync and its exact bundle version. Automatic private publication must not be explicitly disabled in the target account, and the Base Amenities release policy must not request manual sync (--manual-sync). MANUAL, FAILED, and SKIPPED enter IN_PROGRESS after dispatch, become READY on success, and restore their previous status on failure. READY remains READY throughout and is unchanged if the republish fails. IN_PROGRESS requests and READY requests with an active republish are rejected. This command never retries other syncs or versions in the background.`,
+	Long:         `Run one platform-managed copy and verification for a private MANUAL, FAILED, SKIPPED, DEPRECATED, or READY sync and its exact bundle version. Automatic private publication must not be explicitly disabled in the target account, and the Base Amenities release policy must not request manual sync (--manual-sync). MANUAL, FAILED, SKIPPED, and DEPRECATED enter IN_PROGRESS after dispatch, become READY on success, and restore their previous status on failure. READY remains READY throughout and is unchanged if the republish fails. IN_PROGRESS requests and READY requests with an active republish are rejected. This command never retries other syncs or versions in the background.`,
 	Example:      "omnistrate-ctl managed-artifact sync reconcile --id spabs-123",
 	Args:         cobra.NoArgs,
 	RunE:         runSyncReconcile,
@@ -117,7 +118,7 @@ func init() {
 	syncCmd.AddCommand(syncReconcileCmd)
 
 	syncListCmd.Flags().String("bundle-version", "", "Filter by bundle version, for example r0000020")
-	syncListCmd.Flags().String("status", "", "Filter by status: pending, in_progress, ready, failed, skipped, or manual")
+	syncListCmd.Flags().String("status", "", "Filter by status: pending, in_progress, ready, failed, skipped, manual, or deprecated")
 	syncListCmd.Flags().String("registry-type", "", "Registry type: private_ecr or public_ecr (omitted defaults to private ECR)")
 	syncListCmd.Flags().String("destination-account-id", "", "Filter either ECR registry type by 12-digit destination AWS account ID")
 	syncListCmd.Flags().String("target-id", "", "Filter by execution provisioner ID; must also match any destination account filter")
@@ -129,15 +130,15 @@ func init() {
 	syncDescribeCmd.Flags().String("id", "", "Private sync (spabs-*) or public publication (sppap-*) ID (required)")
 	_ = syncDescribeCmd.MarkFlagRequired("id")
 
-	syncCopyCmd.Flags().String("id", "", "Private MANUAL or FAILED sync ID (spabs-*) (required)")
+	syncCopyCmd.Flags().String("id", "", "Private MANUAL, FAILED, or DEPRECATED sync ID (spabs-*) (required)")
 	syncCopyCmd.Flags().String("aws-profile", "", "AWS shared-config profile for the destination account")
 	syncCopyCmd.Flags().String("vetter", "", "Customer vetting executable; receives one JSON object on stdin per staged artifact")
 	syncCopyCmd.Flags().String("signer", "", "Customer signing executable; receives one JSON object on stdin per artifact")
 	_ = syncCopyCmd.MarkFlagRequired("id")
 
-	syncRefreshStatusCmd.Flags().String("id", "", "Private MANUAL or FAILED sync ID (spabs-*) (required)")
+	syncRefreshStatusCmd.Flags().String("id", "", "Private MANUAL, FAILED, or DEPRECATED sync ID (spabs-*) (required)")
 	_ = syncRefreshStatusCmd.MarkFlagRequired("id")
-	syncReconcileCmd.Flags().String("id", "", "Private MANUAL, FAILED, SKIPPED, or READY sync ID (spabs-*) (required)")
+	syncReconcileCmd.Flags().String("id", "", "Private MANUAL, FAILED, SKIPPED, DEPRECATED, or READY sync ID (spabs-*) (required)")
 	_ = syncReconcileCmd.MarkFlagRequired("id")
 }
 
@@ -159,7 +160,7 @@ func runSyncCopy(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to describe managed artifact sync: %w", err)
 	}
-	if (sync.Status != "MANUAL" && sync.Status != "FAILED") || sync.ManualCopyPlan == nil {
+	if !slices.Contains([]string{"MANUAL", "FAILED", "DEPRECATED"}, sync.Status) || sync.ManualCopyPlan == nil {
 		return fmt.Errorf("managed artifact sync %s is not ready for manual copy", syncID)
 	}
 	if err = artifactsync.Run(cmd.Context(), *sync.ManualCopyPlan, artifactsync.Options{AWSProfile: awsProfile, Vetter: vetter, Signer: signer}); err != nil {

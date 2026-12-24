@@ -215,7 +215,7 @@ func TestManagedArtifactSyncSummarySupportsLegacyAndPublicDestinations(t *testin
 	}
 }
 
-func TestSyncCopyAcceptsManualAndFailedSyncsWithCopyPlan(t *testing.T) {
+func TestSyncCopyAcceptsManualFailedAndDeprecatedSyncsWithCopyPlan(t *testing.T) {
 	t.Cleanup(homedir.Reset)
 	t.Setenv("HOME", t.TempDir())
 	homedir.Reset()
@@ -254,10 +254,16 @@ func TestSyncCopyAcceptsManualAndFailedSyncsWithCopyPlan(t *testing.T) {
 		{status: "MANUAL", plan: invalidPlan, wantErr: "failed to copy managed artifacts"},
 		{status: "FAILED", plan: invalidPlan, wantErr: "failed to copy managed artifacts"},
 		{status: "FAILED", wantErr: "is not ready for manual copy"},
+		{status: "DEPRECATED", plan: invalidPlan, wantErr: "failed to copy managed artifacts"},
+		{status: "DEPRECATED", wantErr: "is not ready for manual copy"},
 		{status: "PENDING", plan: invalidPlan, wantErr: "is not ready for manual copy"},
 		{status: "READY", plan: invalidPlan, wantErr: "is not ready for manual copy"},
 	} {
-		t.Run(tc.status, func(t *testing.T) {
+		name := tc.status
+		if tc.plan == nil {
+			name += "/no-plan"
+		}
+		t.Run(name, func(t *testing.T) {
 			record = model.ManagedArtifactSync{ID: "spabs-1", RegistryType: "PRIVATE_ECR", BundleVersion: "r0000020", Status: tc.status, ManualCopyPlan: tc.plan}
 			command := &cobra.Command{Use: syncCopyCmd.Use, RunE: syncCopyCmd.RunE, SilenceErrors: true, SilenceUsage: true}
 			for _, name := range []string{"id", "aws-profile", "vetter", "signer"} {
