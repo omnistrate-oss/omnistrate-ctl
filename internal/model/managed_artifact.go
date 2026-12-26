@@ -31,6 +31,7 @@ type ManagedArtifactTargetStatus struct {
 	FailedTargetCount     int `json:"failedTargetCount"`
 	SkippedTargetCount    int `json:"skippedTargetCount"`
 	ManualTargetCount     int `json:"manualTargetCount,omitempty"`
+	DeprecatedTargetCount int `json:"deprecatedTargetCount,omitempty"`
 }
 
 // ManagedArtifactReleaseArtifact is a chart or image used by a managed amenity.
