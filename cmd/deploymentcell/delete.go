@@ -70,7 +70,7 @@ func runDelete(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Deleting deployment cell: %s\n", id)
 
 	// List all deployment cells to find the one to delete
-	hostClusters, err := dataaccess.ListHostClusters(ctx, token, nil, nil)
+	hostClusters, err := dataaccess.ListHostClusters(ctx, token, nil, nil, false)
 	if err != nil {
 		utils.PrintError(fmt.Errorf("failed to list deployment cells: %w", err))
 		return err

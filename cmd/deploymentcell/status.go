@@ -55,7 +55,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	var hostClusters *openapiclientfleet.ListHostClustersResult
-	if hostClusters, err = dataaccess.ListHostClusters(ctx, token, nil, nil); err != nil {
+	if hostClusters, err = dataaccess.ListHostClusters(ctx, token, nil, nil, true); err != nil {
 		utils.PrintError(err)
 		return err
 	}
