@@ -37,16 +37,18 @@ var releaseDescribeCmd = &cobra.Command{
 }
 
 type releaseTableRow struct {
-	BundleVersion  string `json:"bundle_version"`
-	ReleasedAt     string `json:"released_at"`
-	AmenityCount   int    `json:"amenity_count"`
-	ArtifactCount  int    `json:"artifact_count"`
-	TargetCount    int    `json:"target_count"`
-	ReadyTargets   int    `json:"ready_targets"`
-	FailedTargets  int    `json:"failed_targets"`
-	PendingTargets int    `json:"pending_targets"`
-	RunningTargets int    `json:"in_progress_targets"`
-	SkippedTargets int    `json:"skipped_targets"`
+	BundleVersion     string `json:"bundle_version"`
+	ReleasedAt        string `json:"released_at"`
+	AmenityCount      int    `json:"amenity_count"`
+	ArtifactCount     int    `json:"artifact_count"`
+	TargetCount       int    `json:"target_count"`
+	ReadyTargets      int    `json:"ready_targets"`
+	FailedTargets     int    `json:"failed_targets"`
+	PendingTargets    int    `json:"pending_targets"`
+	RunningTargets    int    `json:"in_progress_targets"`
+	SkippedTargets    int    `json:"skipped_targets"`
+	ManualTargets     int    `json:"manual_targets"`
+	DeprecatedTargets int    `json:"deprecated_targets"`
 }
 
 type releaseArtifactTableRow struct {
@@ -186,15 +188,17 @@ func runReleaseDescribe(cmd *cobra.Command, args []string) error {
 
 func releaseSummary(release model.ManagedArtifactRelease) releaseTableRow {
 	return releaseTableRow{
-		BundleVersion:  release.BundleVersion,
-		ReleasedAt:     release.ReleasedAt,
-		AmenityCount:   release.AmenityCount,
-		ArtifactCount:  release.ArtifactCount,
-		TargetCount:    release.TargetStatus.TotalTargetCount,
-		ReadyTargets:   release.TargetStatus.ReadyTargetCount,
-		FailedTargets:  release.TargetStatus.FailedTargetCount,
-		PendingTargets: release.TargetStatus.PendingTargetCount,
-		RunningTargets: release.TargetStatus.InProgressTargetCount,
-		SkippedTargets: release.TargetStatus.SkippedTargetCount,
+		BundleVersion:     release.BundleVersion,
+		ReleasedAt:        release.ReleasedAt,
+		AmenityCount:      release.AmenityCount,
+		ArtifactCount:     release.ArtifactCount,
+		TargetCount:       release.TargetStatus.TotalTargetCount,
+		ReadyTargets:      release.TargetStatus.ReadyTargetCount,
+		FailedTargets:     release.TargetStatus.FailedTargetCount,
+		PendingTargets:    release.TargetStatus.PendingTargetCount,
+		RunningTargets:    release.TargetStatus.InProgressTargetCount,
+		SkippedTargets:    release.TargetStatus.SkippedTargetCount,
+		ManualTargets:     release.TargetStatus.ManualTargetCount,
+		DeprecatedTargets: release.TargetStatus.DeprecatedTargetCount,
 	}
 }
