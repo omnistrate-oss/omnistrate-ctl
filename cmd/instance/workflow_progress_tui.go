@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -150,6 +151,9 @@ func (event workflowProgressEvent) String() string {
 	return action
 }
 
+// errWorkflowProgressInterrupted is returned when the user leaves the progress display (Ctrl+C, q or Esc).
+var errWorkflowProgressInterrupted = errors.New("workflow progress display interrupted")
+
 func displayWorkflowResourceDataWithProgress(ctx context.Context, token, instanceID, actionType string, targetRegion ...string) error {
 	searchRes, err := dataaccess.SearchInventory(ctx, token, fmt.Sprintf("resourceinstance:%s", instanceID))
 	if err != nil {
@@ -199,7 +203,7 @@ func displayWorkflowResourceDataWithProgress(ctx context.Context, token, instanc
 		return model.err
 	}
 	if model.interrupted {
-		return fmt.Errorf("workflow progress display interrupted")
+		return errWorkflowProgressInterrupted
 	}
 	if model.snapshot.Failed {
 		if model.snapshot.FailureMessage != "" {

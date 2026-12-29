@@ -85,6 +85,9 @@ type UpgradeConfigurationOverrides map[string]InstanceConfigurationOverrides
 const UpgradeFailurePolicyFlagUsage = "What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, " +
 	"AutoRollback rolls it back to its previous version"
 
+// UpgradeFailurePolicyValues are the values of the --upgrade-failure-policy flag, for shell completion.
+var UpgradeFailurePolicyValues = []string{string(ManualRollForward), string(AutoRollback)}
+
 // ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag. An empty value means the flag wasn't
 // set, so nothing is sent and the server default applies.
 func ParseUpgradeFailurePolicy(value string) (*string, error) {
@@ -108,9 +111,11 @@ type UpgradeStatus struct {
 	Skipped        int64  `json:"skipped"`
 	Status         string `json:"status"`
 	NotifyCustomer bool   `json:"notify_customer"`
-	// RolledBack counts the failed instances that were rolled back; they are also counted in Failed
-	RolledBack           *int64  `json:"rolled_back,omitempty"`
-	UpgradeFailurePolicy *string `json:"upgrade_failure_policy,omitempty"`
+	// RolledBack counts the failed instances that were rolled back; they are also counted in Failed. It and
+	// UpgradeFailurePolicy are always in the output, null when the server doesn't return them, because a table
+	// takes its columns from the first row.
+	RolledBack           *int64  `json:"rolled_back"`
+	UpgradeFailurePolicy *string `json:"upgrade_failure_policy"`
 }
 
 type Upgrade struct {

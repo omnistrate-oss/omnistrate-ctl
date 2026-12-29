@@ -62,6 +62,7 @@ func init() {
 		"This will not perform an upgrade, but will generate a configuration file that can be used for the upgrade.")
 	versionUpgradeCmd.Flags().Bool("wait", false, "Wait for upgrade to complete and show progress")
 	versionUpgradeCmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
+	_ = versionUpgradeCmd.RegisterFlagCompletionFunc("upgrade-failure-policy", cobra.FixedCompletions(model.UpgradeFailurePolicyValues, cobra.ShellCompDirectiveNoFileComp))
 
 	versionUpgradeCmd.Args = cobra.ExactArgs(1) // Require exactly one argument (i.e. instance ID)
 
@@ -328,7 +329,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 
 	// Upgrade the instance through an upgrade path of its own, without notifying the customer, as the one-off
 	// patch did
-	upgradePathID, err := dataaccess.CreateUpgradePath(cmd.Context(), token,
+	upgradePath, err := dataaccess.CreateUpgradePath(cmd.Context(), token,
 		serviceID,
 		productTierID,
 		sourceVersion,
@@ -344,6 +345,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 		utils.HandleSpinnerError(spinner, sm, err)
 		return err
 	}
+	upgradePathID := upgradePath.UpgradePathId
 
 	// The eligibility checks run after the upgrade is created, so wait until the instance's upgrade starts or
 	// the instance is rejected, under the same spinner message
@@ -356,7 +358,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	policyWarning := dataaccess.CheckUpgradeFailurePolicy(cmd.Context(), token, serviceID, productTierID, upgradePathID, upgradeFailurePolicy)
+	policyWarning := dataaccess.UpgradeFailurePolicyWarning(upgradePath, upgradeFailurePolicy)
 	utils.HandleSpinnerSuccess(spinner, sm, "Successfully initiated version upgrade for deployment instance")
 	if policyWarning != "" {
 		fmt.Fprintln(os.Stderr, "Warning: "+policyWarning)
@@ -387,8 +389,12 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	if output != "json" && waitFlag {
 		fmt.Println("🔄 Deployment progress...")
 		// The progress shows the instance's latest update workflow. It is only a display: the result is the
-		// status of this upgrade, which also covers a rollback after a failed update.
-		_ = DisplayWorkflowResourceDataWithSpinners(cmd.Context(), token, formattedInstance.InstanceID, "upgrade")
+		// status of this upgrade, which also covers a rollback after a failed update. Leaving the display stops
+		// the wait, as it did before.
+		if err = DisplayWorkflowResourceDataWithSpinners(cmd.Context(), token, formattedInstance.InstanceID, "upgrade"); errors.Is(err, errWorkflowProgressInterrupted) {
+			fmt.Fprintln(os.Stderr, "❌ Deployment failed")
+			return err
+		}
 		result, err := waitForInstanceUpgradeResult(cmd.Context(), token, serviceID, productTierID, upgradePathID, instanceID)
 		if err == nil {
 			err = instanceUpgradeError(upgradePathID, instanceID, result)

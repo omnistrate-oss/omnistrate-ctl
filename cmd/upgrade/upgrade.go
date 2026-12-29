@@ -67,6 +67,7 @@ func init() {
 	Cmd.Flags().Bool("notify-customer", false, "Enable customer notifications for the upgrade")
 	Cmd.Flags().IntP("max-concurrent-upgrades", "", 0, "Maximum number of concurrent upgrades (1-25). If 0 or not specified, uses system default.")
 	Cmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
+	_ = Cmd.RegisterFlagCompletionFunc("upgrade-failure-policy", cobra.FixedCompletions(model.UpgradeFailurePolicyValues, cobra.ShellCompDirectiveNoFileComp))
 }
 
 type Args struct {
@@ -77,7 +78,6 @@ type Args struct {
 	NotifyCustomer        bool
 	ScheduledDate         *string
 	MaxConcurrentUpgrades *int
-	UpgradeFailurePolicy  string // empty when the flag isn't set
 }
 
 var UpgradePathIDs []string
@@ -85,6 +85,8 @@ var UpgradePathIDs []string
 type Res struct {
 	UpgradePathID string
 	InstanceIDs   []string
+	// UpgradeFailurePolicy is the upgrade failure policy the server applied, set only when one was requested
+	UpgradeFailurePolicy *string
 }
 
 func run(cmd *cobra.Command, args []string) error {
@@ -294,7 +296,6 @@ func run(cmd *cobra.Command, args []string) error {
 			ScheduledDate:         scheduledDate,
 			NotifyCustomer:        notifyCustomer,
 			MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
-			UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 		}] == nil {
 			upgrades[Args{
 				ServiceID:             serviceID,
@@ -304,7 +305,6 @@ func run(cmd *cobra.Command, args []string) error {
 				ScheduledDate:         scheduledDate,
 				NotifyCustomer:        notifyCustomer,
 				MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
-				UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 			}] = &Res{
 				InstanceIDs: make([]string, 0),
 			}
@@ -318,7 +318,6 @@ func run(cmd *cobra.Command, args []string) error {
 			ScheduledDate:         scheduledDate,
 			NotifyCustomer:        notifyCustomer,
 			MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
-			UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 		}].InstanceIDs = append(upgrades[Args{
 			ServiceID:             serviceID,
 			ProductTierID:         productTierID,
@@ -327,7 +326,6 @@ func run(cmd *cobra.Command, args []string) error {
 			ScheduledDate:         scheduledDate,
 			NotifyCustomer:        notifyCustomer,
 			MaxConcurrentUpgrades: maxConcurrentUpgradesPtr,
-			UpgradeFailurePolicy:  upgradeFailurePolicyFlag,
 		}].InstanceIDs, instanceID)
 	}
 
@@ -335,7 +333,7 @@ func run(cmd *cobra.Command, args []string) error {
 	var policyWarnings []string
 	UpgradePathIDs = make([]string, 0)
 	for upgradeArgs, upgradeRes := range upgrades {
-		upgradePathID, err := dataaccess.CreateUpgradePath(
+		upgradePath, err := dataaccess.CreateUpgradePath(
 			cmd.Context(),
 			token,
 			upgradeArgs.ServiceID,
@@ -354,11 +352,14 @@ func run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		upgrades[upgradeArgs].UpgradePathID = upgradePathID
-		if warning := dataaccess.CheckUpgradeFailurePolicy(cmd.Context(), token, upgradeArgs.ServiceID, upgradeArgs.ProductTierID, upgradePathID, upgradeFailurePolicy); warning != "" {
+		upgrades[upgradeArgs].UpgradePathID = upgradePath.UpgradePathId
+		if upgradeFailurePolicy != nil {
+			upgrades[upgradeArgs].UpgradeFailurePolicy = upgradePath.UpgradeFailurePolicy
+		}
+		if warning := dataaccess.UpgradeFailurePolicyWarning(upgradePath, upgradeFailurePolicy); warning != "" {
 			policyWarnings = append(policyWarnings, warning)
 		}
-		UpgradePathIDs = append(UpgradePathIDs, upgradePathID)
+		UpgradePathIDs = append(UpgradePathIDs, upgradePath.UpgradePathId)
 	}
 
 	utils.HandleSpinnerSuccess(spinner, sm, "Upgrade scheduled successfully")
@@ -377,7 +378,7 @@ func run(cmd *cobra.Command, args []string) error {
 			NotifyCustomer:        upgradeArgs.NotifyCustomer,
 			ScheduledDate:         upgradeArgs.ScheduledDate,
 			MaxConcurrentUpgrades: upgradeArgs.MaxConcurrentUpgrades,
-			UpgradeFailurePolicy:  upgradeFailurePolicy,
+			UpgradeFailurePolicy:  upgradeRes.UpgradeFailurePolicy,
 		}
 
 		formattedUpgrades = append(formattedUpgrades, formattedUpgrade)

@@ -107,13 +107,15 @@ func describeInstanceUpgrade(ctx context.Context, token, serviceID, productTierI
 }
 
 // waitForInstanceUpgrade polls the upgrade until done returns true or the upgrade path ends. An upgrade path that
-// ends without listing the instance rejected it.
+// ends without listing the instance rejected it. An upgrade path that ends while the instance's status hasn't
+// caught up is checked versionUpgradeReasonPolls more times, then the wait ends with an error.
 func waitForInstanceUpgrade(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string,
 	timeout time.Duration, done func(instanceUpgrade) bool) (instanceUpgrade, error) {
 	var deadline time.Time
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
 	}
+	pollsAfterUpgradePathEnded := 0
 	for {
 		upgrade, err := describeInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID)
 		if err != nil {
@@ -122,12 +124,19 @@ func waitForInstanceUpgrade(ctx context.Context, token, serviceID, productTierID
 		if done(upgrade) {
 			return upgrade, nil
 		}
-		if upgrade.Status == "" && isUpgradePathFinal(upgrade.UpgradePathStatus) {
-			reason := upgrade.Reason
-			if reason == "" {
-				reason = upgrade.StatusMessage
+		if isUpgradePathFinal(upgrade.UpgradePathStatus) {
+			if upgrade.Status == "" {
+				reason := upgrade.Reason
+				if reason == "" {
+					reason = upgrade.StatusMessage
+				}
+				return upgrade, rejectedInstanceError(upgradePathID, instanceID, reason)
 			}
-			return upgrade, rejectedInstanceError(upgradePathID, instanceID, reason)
+			if pollsAfterUpgradePathEnded >= versionUpgradeReasonPolls {
+				return upgrade, fmt.Errorf("upgrade %s ended with status %s while instance %s is still %s; check it with: omnistrate-ctl upgrade status detail %s",
+					upgradePathID, upgrade.UpgradePathStatus, instanceID, upgrade.Status, upgradePathID)
+			}
+			pollsAfterUpgradePathEnded++
 		}
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return upgrade, fmt.Errorf("timed out waiting for upgrade %s of instance %s to start; check it with: omnistrate-ctl upgrade status detail %s",
@@ -141,10 +150,15 @@ func waitForInstanceUpgrade(ctx context.Context, token, serviceID, productTierID
 	}
 }
 
-// waitForInstanceUpgradeStart waits until the instance's upgrade starts or ends, or the instance is rejected.
+// waitForInstanceUpgradeStart waits until the instance's upgrade starts or ends, or the instance is rejected. If
+// the upgrade already ended without completing, it also waits briefly for the failure reason.
 func waitForInstanceUpgradeStart(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string) (instanceUpgrade, error) {
-	return waitForInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID, versionUpgradeStartTimeout,
+	upgrade, err := waitForInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID, versionUpgradeStartTimeout,
 		func(upgrade instanceUpgrade) bool { return upgrade.Status.HasStarted() })
+	if err == nil && upgrade.Status.IsFinal() {
+		upgrade = waitForFailureReason(ctx, token, serviceID, productTierID, upgradePathID, instanceID, upgrade)
+	}
+	return upgrade, err
 }
 
 // versionUpgradeReasonPolls is how many more times a failed upgrade is checked for its failure reason, which the
@@ -156,17 +170,26 @@ const versionUpgradeReasonPolls = 3
 func waitForInstanceUpgradeResult(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string) (instanceUpgrade, error) {
 	upgrade, err := waitForInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID, 0,
 		func(upgrade instanceUpgrade) bool { return upgrade.Status.IsFinal() })
-	for i := 0; err == nil && upgrade.Status != model.InstanceUpgradeComplete && upgrade.Reason == "" && i < versionUpgradeReasonPolls; i++ {
+	if err == nil {
+		upgrade = waitForFailureReason(ctx, token, serviceID, productTierID, upgradePathID, instanceID, upgrade)
+	}
+	return upgrade, err
+}
+
+// waitForFailureReason checks an upgrade that ended without completing up to versionUpgradeReasonPolls more times
+// for its failure reason, which the server records right after the instance's status.
+func waitForFailureReason(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string, upgrade instanceUpgrade) instanceUpgrade {
+	for i := 0; upgrade.Status != model.InstanceUpgradeComplete && upgrade.Reason == "" && i < versionUpgradeReasonPolls; i++ {
 		select {
 		case <-ctx.Done():
-			return upgrade, nil
+			return upgrade
 		case <-time.After(versionUpgradePollInterval):
 		}
 		if latest, describeErr := describeInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID); describeErr == nil {
 			upgrade.Reason = latest.Reason
 		}
 	}
-	return upgrade, err
+	return upgrade
 }
 
 func rejectedInstanceError(upgradePathID, instanceID, reason string) error {

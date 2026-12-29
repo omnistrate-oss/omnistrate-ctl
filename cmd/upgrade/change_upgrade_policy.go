@@ -34,6 +34,7 @@ func init() {
 	changeUpgradePolicyCmd.Flags().StringP("service-id", "s", "", "Service ID (required)")
 	changeUpgradePolicyCmd.Flags().StringP("product-tier-id", "p", "", "Product tier ID (required)")
 	changeUpgradePolicyCmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
+	_ = changeUpgradePolicyCmd.RegisterFlagCompletionFunc("upgrade-failure-policy", cobra.FixedCompletions(model.UpgradeFailurePolicyValues, cobra.ShellCompDirectiveNoFileComp))
 
 	_ = changeUpgradePolicyCmd.MarkFlagRequired("service-id")
 	_ = changeUpgradePolicyCmd.MarkFlagRequired("product-tier-id")

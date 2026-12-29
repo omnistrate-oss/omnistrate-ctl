@@ -10,19 +10,16 @@ import (
 	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 )
 
-// CreateUpgradePath creates an upgrade path for the given instances. upgradeFailurePolicy and
-// configurationOverrides (instance ID -> resource key -> {"customHelmValues": ...}) are sent only when set.
-func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sourceVersion, targetVersion string, scheduledDate *string, instanceIDs []string, notifyCustomer bool, maxConcurrentUpgrades *int, upgradeFailurePolicy *string, configurationOverrides model.UpgradeConfigurationOverrides) (string, error) {
+// CreateUpgradePath creates an upgrade path for the given instances and returns it as the server created it.
+// upgradeFailurePolicy and configurationOverrides (instance ID -> resource key -> {"customHelmValues": ...}) are
+// sent only when set.
+func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sourceVersion, targetVersion string, scheduledDate *string, instanceIDs []string, notifyCustomer bool, maxConcurrentUpgrades *int, upgradeFailurePolicy *string, configurationOverrides model.UpgradeConfigurationOverrides) (*openapiclientfleet.UpgradePath, error) {
 	ctxWithToken := context.WithValue(ctx, openapiclientfleet.ContextAccessToken, token)
 	apiClient := getFleetClient()
 
-	additionalProperties := map[string]interface{}{
-		"notifyCustomer": notifyCustomer,
-	}
-
-	// Add maxConcurrentUpgrades if provided
+	var maxConcurrentUpgradesValue *int64
 	if maxConcurrentUpgrades != nil {
-		additionalProperties["maxConcurrentUpgrades"] = *maxConcurrentUpgrades
+		maxConcurrentUpgradesValue = new(int64(*maxConcurrentUpgrades))
 	}
 
 	// The SDK types configurationOverrides as free-form JSON, so the typed overrides are passed as its values
@@ -42,9 +39,10 @@ func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sou
 			UpgradeFilters: map[string][]string{
 				"INSTANCE_IDS": instanceIDs,
 			},
+			NotifyCustomer:         &notifyCustomer,
+			MaxConcurrentUpgrades:  maxConcurrentUpgradesValue,
 			UpgradeFailurePolicy:   upgradeFailurePolicy,
 			ConfigurationOverrides: overrides,
-			AdditionalProperties:   additionalProperties,
 		})
 
 	resp, r, err := req.Execute()
@@ -54,10 +52,10 @@ func CreateUpgradePath(ctx context.Context, token, serviceID, productTierID, sou
 		}
 	}()
 	if err != nil {
-		return "", handleFleetError(err)
+		return nil, handleFleetError(err)
 	}
 
-	return resp.UpgradePathId, nil
+	return resp, nil
 }
 
 func ManageLifecycle(ctx context.Context, token, serviceID, productTierID, upgradePathID string, action model.UpgradeMaintenanceAction) (*openapiclientfleet.UpgradePath, error) {
@@ -247,8 +245,9 @@ func ListUpgradePaths(ctx context.Context, token, serviceID, productTierID strin
 	return
 }
 
-// UpgradeFailurePolicyWarning returns a warning when an upgrade path doesn't have the upgrade failure policy that
-// was requested, as happens with a server that doesn't support the policy yet, or "" if it has it.
+// UpgradeFailurePolicyWarning returns a warning when an upgrade path, as the server returned it when creating it,
+// doesn't have the upgrade failure policy that was requested, as happens with a server that doesn't support the
+// policy yet, or "" if it has it or none was requested.
 func UpgradeFailurePolicyWarning(upgradePath *openapiclientfleet.UpgradePath, requested *string) string {
 	if requested == nil || upgradePath == nil {
 		return ""
@@ -257,21 +256,8 @@ func UpgradeFailurePolicyWarning(upgradePath *openapiclientfleet.UpgradePath, re
 		return ""
 	}
 	warning := fmt.Sprintf("upgrade %s was created, but the server didn't apply upgrade failure policy %s", upgradePath.UpgradePathId, *requested)
-	if *requested == "AutoRollback" {
+	if *requested == string(model.AutoRollback) {
 		warning += "; failed instances won't be rolled back automatically"
 	}
 	return warning
-}
-
-// CheckUpgradeFailurePolicy describes a new upgrade path and returns a warning if it doesn't have the requested
-// upgrade failure policy, or "" if it has it or none was requested.
-func CheckUpgradeFailurePolicy(ctx context.Context, token, serviceID, productTierID, upgradePathID string, requested *string) string {
-	if requested == nil {
-		return ""
-	}
-	upgradePath, err := DescribeUpgradePath(ctx, token, serviceID, productTierID, upgradePathID)
-	if err != nil {
-		return fmt.Sprintf("couldn't check that upgrade %s has upgrade failure policy %s: %v", upgradePathID, *requested, err)
-	}
-	return UpgradeFailurePolicyWarning(upgradePath, requested)
 }

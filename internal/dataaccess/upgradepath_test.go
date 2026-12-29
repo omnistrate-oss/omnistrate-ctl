@@ -138,11 +138,13 @@ func TestCreateUpgradePath_SendsPolicyAndOverrides(t *testing.T) {
 			t.Setenv("CLIENT_TIMEOUT_IN_SECONDS", "5")
 			t.Setenv("OMNISTRATE_RETRY_MAX", "0")
 
-			upgradePathID, err := CreateUpgradePath(context.Background(), "test-token", "s-test", "pt-test", "1.0", "2.0", nil,
-				[]string{"instance-1"}, false, nil, tt.upgradeFailurePolicy, tt.configurationOverrides)
+			upgradePath, err := CreateUpgradePath(context.Background(), "test-token", "s-test", "pt-test", "1.0", "2.0", nil,
+				[]string{"instance-1"}, false, new(5), tt.upgradeFailurePolicy, tt.configurationOverrides)
 			require.NoError(t, err)
 
-			assert.Equal(t, "upgrade-test", upgradePathID)
+			assert.Equal(t, "upgrade-test", upgradePath.UpgradePathId)
+			assert.Equal(t, tt.upgradeFailurePolicy, upgradePath.UpgradeFailurePolicy)
+			assert.Equal(t, float64(5), capturedBody["maxConcurrentUpgrades"])
 			assert.Equal(t, "/2022-09-01-00/fleet/service/s-test/productTier/pt-test/upgrade-path", capturedPath)
 			assert.Equal(t, map[string]any{"INSTANCE_IDS": []any{"instance-1"}}, capturedBody["upgradeFilters"])
 			assert.Equal(t, false, capturedBody["notifyCustomer"])

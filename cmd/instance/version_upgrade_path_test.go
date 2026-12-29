@@ -73,6 +73,13 @@ func TestInstanceUpgradeError(t *testing.T) {
 // last one repeats. An empty status leaves the instance out, as for a rejected instance.
 func fakeUpgradeServer(t *testing.T, upgradePathStatuses []string, instanceStatuses []string, reasons map[string]string) {
 	t.Helper()
+	fakeUpgradeServerWithReasonsFrom(t, upgradePathStatuses, instanceStatuses, reasons, 0)
+}
+
+// fakeUpgradeServerWithReasonsFrom is fakeUpgradeServer with the failure reasons left out of the upgrade path until
+// the given poll, as when the server records them after the instance's status.
+func fakeUpgradeServerWithReasonsFrom(t *testing.T, upgradePathStatuses []string, instanceStatuses []string, reasons map[string]string, reasonsFromPoll int64) {
+	t.Helper()
 	var polls atomic.Int64
 	at := func(statuses []string) string {
 		index := int(polls.Load())
@@ -92,7 +99,7 @@ func fakeUpgradeServer(t *testing.T, upgradePathStatuses []string, instanceStatu
 				"targetVersion": "2.0", "targetVersionName": "2.0", "totalCount": 1, "type": "ROLLING",
 				"updatedAt": "2026-12-17T00:00:00Z", "upgradePathId": "upgrade-1",
 			}
-			if len(reasons) > 0 {
+			if len(reasons) > 0 && polls.Load() >= reasonsFromPoll {
 				failedInstanceReasons := map[string]any{}
 				for instanceID, reason := range reasons {
 					failedInstanceReasons[instanceID] = map[string]any{"reason": reason}
@@ -148,6 +155,14 @@ func TestWaitForInstanceUpgradeStart(t *testing.T) {
 		require.EqualError(t, err, "instance instance-1 can't be upgraded (upgrade upgrade-1): instance has a pending upgrade")
 	})
 
+	t.Run("a fast failure waits for the reason", func(t *testing.T) {
+		fakeUpgradeServerWithReasonsFrom(t, []string{"IN_PROGRESS"}, []string{"FAILED"}, map[string]string{"instance-1": "pod crashed"}, 2)
+		upgrade, err := waitForInstanceUpgradeStart(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.NoError(t, err)
+		require.Equal(t, model.InstanceUpgradeFailed, upgrade.Status)
+		require.Equal(t, "pod crashed", upgrade.Reason)
+	})
+
 	t.Run("an upgrade that never starts times out", func(t *testing.T) {
 		fakeUpgradeServer(t, []string{"IN_PROGRESS"}, []string{"PENDING"}, nil)
 		_, err := waitForInstanceUpgradeStart(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
@@ -172,5 +187,10 @@ func TestWaitForInstanceUpgradeResult(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, model.InstanceUpgradeRolledBack, upgrade.Status)
 		require.ErrorContains(t, instanceUpgradeError("upgrade-1", "instance-1", upgrade), "was rolled back to its version before the upgrade (upgrade upgrade-1): pod crashed")
+	})
+	t.Run("an upgrade path that ends while the instance's status lags is an error", func(t *testing.T) {
+		fakeUpgradeServer(t, []string{"IN_PROGRESS", "FAILED"}, []string{"IN_PROGRESS", "ROLLING_BACK"}, nil)
+		_, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		require.EqualError(t, err, "upgrade upgrade-1 ended with status FAILED while instance instance-1 is still ROLLING_BACK; check it with: omnistrate-ctl upgrade status detail upgrade-1")
 	})
 }
