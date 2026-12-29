@@ -127,6 +127,7 @@ type DeploymentCellTableView struct {
 	CustomerOrganizationName   *string `json:"customer_organization_name"`
 	Status                     string  `json:"status"`
 	Type                       string  `json:"type"`
+	Role                       string  `json:"role"`
 	CloudProvider              string  `json:"cloud_provider"`
 	Region                     string  `json:"region"`
 	PrivateLink                string  `json:"private_link"`
@@ -136,8 +137,12 @@ type DeploymentCellTableView struct {
 
 // ToTableView converts a DeploymentCell to a table-friendly view
 func (dc DeploymentCell) ToTableView() DeploymentCellTableView {
-	// For adopted clusters, the key is the ID
-	if !strings.HasPrefix(dc.Key, "dataplane-") {
+	role := "-"
+	if dc.Role != nil {
+		role = *dc.Role
+	}
+	// For adopted clusters, the key is the ID. Provisioner cells keep their ID.
+	if !strings.HasPrefix(dc.Key, "dataplane-") && role != "Provisioner" {
 		dc.ID = dc.Key
 	}
 	privateLink := "-"
@@ -152,6 +157,7 @@ func (dc DeploymentCell) ToTableView() DeploymentCellTableView {
 		CustomerOrganizationName:   dc.CustomerOrganizationName,
 		Status:                     dc.Status,
 		Type:                       dc.Type,
+		Role:                       role,
 		CloudProvider:              dc.CloudProvider,
 		Region:                     dc.Region,
 		PrivateLink:                privateLink,
