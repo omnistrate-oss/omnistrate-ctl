@@ -1,9 +1,6 @@
 package model
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // UpgradePathStatus represents the status of an upgrade path
 type UpgradePathStatus string
@@ -97,19 +94,17 @@ const UpgradeFailurePolicyFlagUsage = "What to do with an instance whose upgrade
 // UpgradeFailurePolicyValues are the values of the --upgrade-failure-policy flag, for shell completion.
 var UpgradeFailurePolicyValues = []string{ManualRollForwardFlagValue, AutoRollbackFlagValue}
 
-// ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag and returns the API value to send. It
-// takes the flag values (manual-roll-forward, auto-rollback) and the API names (ManualRollForward,
-// AutoRollback), in any case and with or without dashes or underscores. An empty value means the flag wasn't
-// set, so nothing is sent and the server default applies.
+// ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag (manual-roll-forward or auto-rollback,
+// like other ctl enum values) and returns the API value to send. An empty value means the flag wasn't set, so
+// nothing is sent and the server default applies.
 func ParseUpgradeFailurePolicy(value string) (*string, error) {
-	if value == "" {
+	switch value {
+	case "":
 		return nil, nil
-	}
-	normalized := strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(value))
-	for _, policy := range []UpgradeFailurePolicy{ManualRollForward, AutoRollback} {
-		if normalized == strings.ToLower(string(policy)) {
-			return new(string(policy)), nil
-		}
+	case ManualRollForwardFlagValue:
+		return new(string(ManualRollForward)), nil
+	case AutoRollbackFlagValue:
+		return new(string(AutoRollback)), nil
 	}
 	return nil, fmt.Errorf("invalid upgrade failure policy %q: must be %s or %s", value, ManualRollForwardFlagValue, AutoRollbackFlagValue)
 }
