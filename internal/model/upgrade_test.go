@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -56,4 +57,14 @@ func TestInstanceUpgradeStatus(t *testing.T) {
 			require.Equal(t, tt.isFinal, tt.status.IsFinal())
 		})
 	}
+}
+
+func TestUpgradeStatusJSONKeepsRollbackColumns(t *testing.T) {
+	data, err := json.Marshal(UpgradeStatus{UpgradeID: "upgrade-old"})
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(data, &fields))
+	require.Contains(t, fields, "failed_rolled_back")
+	require.Contains(t, fields, "upgrade_failure_policy")
+	require.Nil(t, fields["failed_rolled_back"])
 }

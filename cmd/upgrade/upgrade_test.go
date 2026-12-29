@@ -3,6 +3,8 @@ package upgrade
 import (
 	"testing"
 
+	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
+	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -132,6 +134,10 @@ func TestChangeUpgradePolicyCommandFlags(t *testing.T) {
 		require.NotNil(t, productTierIDFlag)
 		require.Equal(t, "p", productTierIDFlag.Shorthand)
 
+		// Both are looked up from the upgrade when omitted
+		require.Empty(t, serviceIDFlag.Annotations[cobra.BashCompOneRequiredFlag])
+		require.Empty(t, productTierIDFlag.Annotations[cobra.BashCompOneRequiredFlag])
+
 		policyFlag := cmd.Flags().Lookup("upgrade-failure-policy")
 		require.NotNil(t, policyFlag)
 		require.Empty(t, policyFlag.Shorthand)
@@ -158,4 +164,26 @@ func TestChangeUpgradePolicyRejectsNoSetting(t *testing.T) {
 			require.ErrorContains(t, err, "invalid upgrade failure policy")
 		}
 	}
+}
+
+func TestUpgradePolicyOutput(t *testing.T) {
+	output := upgradePolicyOutput(&openapiclientfleet.UpgradePath{
+		UpgradePathId:        "upgrade-test",
+		Status:               "SCHEDULED",
+		SourceVersion:        "1.0",
+		TargetVersion:        "2.0",
+		PlannedExecutionDate: new("2027-01-05T10:00:00Z"),
+		UpgradeFailurePolicy: new("AutoRollback"),
+		ServiceId:            "s-test",
+		ProductTierId:        "pt-test",
+		TotalCount:           3,
+	})
+	require.Equal(t, model.UpgradePolicy{
+		UpgradeID:            "upgrade-test",
+		Status:               "SCHEDULED",
+		SourceVersion:        "1.0",
+		TargetVersion:        "2.0",
+		ScheduledDate:        new("2027-01-05T10:00:00Z"),
+		UpgradeFailurePolicy: new("AutoRollback"),
+	}, output)
 }

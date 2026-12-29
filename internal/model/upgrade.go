@@ -114,7 +114,7 @@ type UpgradeStatus struct {
 	// RolledBack counts the failed instances that were rolled back; they are also counted in Failed. It and
 	// UpgradeFailurePolicy are always in the output, null when the server doesn't return them, because a table
 	// takes its columns from the first row.
-	RolledBack           *int64  `json:"rolled_back"`
+	RolledBack           *int64  `json:"failed_rolled_back"`
 	UpgradeFailurePolicy *string `json:"upgrade_failure_policy"`
 }
 
@@ -129,6 +129,16 @@ type Upgrade struct {
 	UpgradeFailurePolicy  *string `json:"upgrade_failure_policy,omitempty"`
 }
 
+// UpgradePolicy is the output of upgrade change-upgrade-policy: the upgrade and its upgrade policy.
+type UpgradePolicy struct {
+	UpgradeID            string  `json:"upgrade_id"`
+	Status               string  `json:"status"`
+	SourceVersion        string  `json:"source_version"`
+	TargetVersion        string  `json:"target_version"`
+	ScheduledDate        *string `json:"scheduled_date"`
+	UpgradeFailurePolicy *string `json:"upgrade_failure_policy"`
+}
+
 type UpgradeStatusDetail struct {
 	UpgradeID            string  `json:"upgrade_id"`
 	InstanceID           string  `json:"instance_id"`
@@ -136,6 +146,9 @@ type UpgradeStatusDetail struct {
 	PlannedExecutionDate *string `json:"planned_execution_date"`
 	UpgradeEndTime       string  `json:"upgrade_end_time"`
 	UpgradeStatus        string  `json:"upgrade_status"`
+	// Reason is why the instance's upgrade failed, or why the instance was rolled back or left out, if the server
+	// recorded one
+	Reason string `json:"reason"`
 }
 
 type UpgradeMaintenanceAction string

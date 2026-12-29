@@ -9,6 +9,7 @@ import (
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
+	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 	"github.com/spf13/cobra"
 )
 
@@ -96,6 +97,14 @@ func run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// The failure reasons are on the upgrade path. They only add detail, so the instances are still shown if
+	// they can't be read.
+	var failedInstanceReasons map[string]openapiclientfleet.InstanceFailureDetail
+	if upgradePath, describeErr := dataaccess.DescribeUpgradePath(cmd.Context(), token, serviceID, productTierID, upgradePathID); describeErr == nil &&
+		upgradePath.FailedInstanceReasons != nil {
+		failedInstanceReasons = *upgradePath.FailedInstanceReasons
+	}
+
 	for _, instanceUpgrade := range instanceUpgrades {
 		startTime := ""
 		if instanceUpgrade.UpgradeStartTime != nil {
@@ -112,6 +121,7 @@ func run(cmd *cobra.Command, args []string) error {
 			UpgradeStatus:    instanceUpgrade.Status,
 			UpgradeStartTime: startTime,
 			UpgradeEndTime:   endTime,
+			Reason:           failedInstanceReasons[instanceUpgrade.InstanceId].Reason,
 		})
 	}
 

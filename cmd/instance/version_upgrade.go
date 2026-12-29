@@ -166,11 +166,12 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	if spinner != nil {
 		spinner.UpdateMessage("Looking up deployment instance")
 	}
-	serviceID, environmentID, productTierID, _, err := getInstance(cmd.Context(), token, instanceID)
+	instance, err := lookUpVersionUpgradeInstance(cmd.Context(), token, instanceID)
 	if err != nil {
 		utils.HandleSpinnerError(spinner, sm, err)
 		return err
 	}
+	serviceID, environmentID, productTierID := instance.ServiceID, instance.EnvironmentID, instance.ProductTierID
 
 	// If we have to generate the configuration file, describe the resource instance
 	if generateConfig {
@@ -321,7 +322,7 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	sourceVersion, err := instanceTierVersion(cmd.Context(), token, serviceID, environmentID, instanceID)
+	sourceVersion, err := instanceTierVersion(cmd.Context(), token, instanceID, instance)
 	if err != nil {
 		utils.HandleSpinnerError(spinner, sm, err)
 		return err
@@ -395,14 +396,28 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 			fmt.Fprintln(os.Stderr, "❌ Deployment failed")
 			return err
 		}
-		result, err := waitForInstanceUpgradeResult(cmd.Context(), token, serviceID, productTierID, upgradePathID, instanceID)
+		// The progress display ends at the first failed resource, so show the instance's upgrade status until
+		// the upgrade ends, which includes a rollback under Auto Rollback
+		waitSM := utils.NewSpinnerManager()
+		waitSpinner := waitSM.AddSpinner(instanceUpgradeStatusMessage(instanceID, sourceVersion, targetTierVersion, model.InstanceUpgradeInProgress))
+		waitSM.Start()
+		result, err := waitForInstanceUpgradeResult(cmd.Context(), token, serviceID, productTierID, upgradePathID, instanceID,
+			func(status model.InstanceUpgradeStatus) {
+				waitSpinner.UpdateMessage(instanceUpgradeStatusMessage(instanceID, sourceVersion, targetTierVersion, status))
+			})
 		if err == nil {
 			err = instanceUpgradeError(upgradePathID, instanceID, result)
 		}
 		if err != nil {
+			waitSpinner.Error()
+			waitSM.Stop()
+			utils.EnsureCursorRestoration()
 			fmt.Fprintln(os.Stderr, "❌ Deployment failed")
 			return err
 		}
+		waitSpinner.Complete()
+		waitSM.Stop()
+		utils.EnsureCursorRestoration()
 		fmt.Println("✅ Deployment successful")
 	}
 

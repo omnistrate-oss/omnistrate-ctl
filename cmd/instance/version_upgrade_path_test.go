@@ -175,7 +175,7 @@ func TestWaitForInstanceUpgradeResult(t *testing.T) {
 
 	t.Run("completed", func(t *testing.T) {
 		fakeUpgradeServer(t, []string{"IN_PROGRESS", "COMPLETE"}, []string{"IN_PROGRESS", "COMPLETE"}, nil)
-		upgrade, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		upgrade, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1", nil)
 		require.NoError(t, err)
 		require.NoError(t, instanceUpgradeError("upgrade-1", "instance-1", upgrade))
 	})
@@ -183,14 +183,38 @@ func TestWaitForInstanceUpgradeResult(t *testing.T) {
 	t.Run("rolled back is an error with the reason", func(t *testing.T) {
 		fakeUpgradeServer(t, []string{"IN_PROGRESS", "IN_PROGRESS", "PARTIALLY_COMPLETE"},
 			[]string{"IN_PROGRESS", "ROLLING_BACK", "ROLLED_BACK"}, map[string]string{"instance-1": "pod crashed"})
-		upgrade, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		var statuses []model.InstanceUpgradeStatus
+		upgrade, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1",
+			func(status model.InstanceUpgradeStatus) { statuses = append(statuses, status) })
+		require.Equal(t, []model.InstanceUpgradeStatus{model.InstanceUpgradeInProgress, model.InstanceUpgradeRollingBack, model.InstanceUpgradeRolledBack}, statuses)
 		require.NoError(t, err)
 		require.Equal(t, model.InstanceUpgradeRolledBack, upgrade.Status)
 		require.ErrorContains(t, instanceUpgradeError("upgrade-1", "instance-1", upgrade), "was rolled back to its version before the upgrade (upgrade upgrade-1): pod crashed")
 	})
 	t.Run("an upgrade path that ends while the instance's status lags is an error", func(t *testing.T) {
 		fakeUpgradeServer(t, []string{"IN_PROGRESS", "FAILED"}, []string{"IN_PROGRESS", "ROLLING_BACK"}, nil)
-		_, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1")
+		_, err := waitForInstanceUpgradeResult(ctx, "token", "s-1", "pt-1", "upgrade-1", "instance-1", nil)
 		require.EqualError(t, err, "upgrade upgrade-1 ended with status FAILED while instance instance-1 is still ROLLING_BACK; check it with: omnistrate-ctl upgrade status detail upgrade-1")
 	})
+}
+
+func TestInstanceUpgradeStatusMessage(t *testing.T) {
+	tests := []struct {
+		status model.InstanceUpgradeStatus
+		want   string
+	}{
+		{status: model.InstanceUpgradePending, want: "Waiting for the upgrade of instance instance-1 to start"},
+		{status: model.InstanceUpgradeInProgress, want: "Upgrading instance instance-1 to version 2.0"},
+		{status: model.InstanceUpgradeRollingBack, want: "The upgrade failed; rolling back instance instance-1 to version 1.0"},
+		{status: model.InstanceUpgradeComplete, want: "Upgraded instance instance-1 to version 2.0"},
+		{status: model.InstanceUpgradeRolledBack, want: "The upgrade failed; rolled back instance instance-1 to version 1.0"},
+		{status: model.InstanceUpgradeRollbackFailed, want: "The upgrade of instance instance-1 failed and so did its rollback to version 1.0"},
+		{status: model.InstanceUpgradeFailed, want: "The upgrade of instance instance-1 to version 2.0 failed"},
+		{status: model.InstanceUpgradeCancelled, want: "Upgrade of instance instance-1: CANCELLED"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			require.Equal(t, tt.want, instanceUpgradeStatusMessage("instance-1", "1.0", "2.0", tt.status))
+		})
+	}
 }

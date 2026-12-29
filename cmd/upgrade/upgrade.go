@@ -89,7 +89,18 @@ type Res struct {
 	UpgradeFailurePolicy *string
 }
 
+// upgradeVerbs are the words upgrade and upgrade create use in their messages; otherwise the two commands are the same.
+type upgradeVerbs struct {
+	Progressive string // "Scheduling"
+	Past        string // "scheduled"
+}
+
 func run(cmd *cobra.Command, args []string) error {
+	return createUpgradePaths(cmd, args, upgradeVerbs{Progressive: "Scheduling", Past: "scheduled"}, true)
+}
+
+// createUpgradePaths runs upgrade and upgrade create. recordUpgradePathIDs sets UpgradePathIDs, as only upgrade does.
+func createUpgradePaths(cmd *cobra.Command, args []string, verbs upgradeVerbs, recordUpgradePathIDs bool) error {
 	defer config.CleanupArgsAndFlags(cmd, &args)
 
 	// Retrieve flags
@@ -173,9 +184,9 @@ func run(cmd *cobra.Command, args []string) error {
 	var spinner *utils.Spinner
 	if output != "json" {
 		sm = utils.NewSpinnerManager()
-		msg := "Scheduling upgrade for all instances"
+		msg := verbs.Progressive + " upgrade for all instances"
 		if len(args) == 1 {
-			msg = fmt.Sprintf("Scheduling upgrade for %s", args[0])
+			msg = fmt.Sprintf("%s upgrade for %s", verbs.Progressive, args[0])
 		}
 		spinner = sm.AddSpinner(msg)
 		sm.Start()
@@ -331,7 +342,9 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Create upgrade path
 	var policyWarnings []string
-	UpgradePathIDs = make([]string, 0)
+	if recordUpgradePathIDs {
+		UpgradePathIDs = make([]string, 0)
+	}
 	for upgradeArgs, upgradeRes := range upgrades {
 		upgradePath, err := dataaccess.CreateUpgradePath(
 			cmd.Context(),
@@ -359,10 +372,12 @@ func run(cmd *cobra.Command, args []string) error {
 		if warning := dataaccess.UpgradeFailurePolicyWarning(upgradePath, upgradeFailurePolicy); warning != "" {
 			policyWarnings = append(policyWarnings, warning)
 		}
-		UpgradePathIDs = append(UpgradePathIDs, upgradePath.UpgradePathId)
+		if recordUpgradePathIDs {
+			UpgradePathIDs = append(UpgradePathIDs, upgradePath.UpgradePathId)
+		}
 	}
 
-	utils.HandleSpinnerSuccess(spinner, sm, "Upgrade scheduled successfully")
+	utils.HandleSpinnerSuccess(spinner, sm, "Upgrade "+verbs.Past+" successfully")
 	for _, warning := range policyWarnings {
 		fmt.Fprintln(os.Stderr, "Warning: "+warning)
 	}
@@ -385,7 +400,7 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	if output != "json" {
-		println("\nThe following upgrades have been scheduled:")
+		println("\nThe following upgrades have been " + verbs.Past + ":")
 	}
 
 	err = utils.PrintTextTableJsonArrayOutput(output, formattedUpgrades)

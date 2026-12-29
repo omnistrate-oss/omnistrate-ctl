@@ -34,25 +34,52 @@ func upgradeConfigurationOverrides(instanceID string, resourceOverrides map[stri
 	return model.UpgradeConfigurationOverrides{instanceID: instanceOverrides}
 }
 
-// instanceTierVersion returns the product tier version the instance is on, which is the upgrade's source version.
-func instanceTierVersion(ctx context.Context, token, serviceID, environmentID, instanceID string) (string, error) {
+// versionUpgradeInstance is what version-upgrade needs to know about the instance, read with one inventory search.
+type versionUpgradeInstance struct {
+	ServiceID     string
+	EnvironmentID string
+	ProductTierID string
+	// TierVersion is the product tier version the instance is on, empty if the search didn't return it
+	TierVersion string
+}
+
+// lookUpVersionUpgradeInstance finds the instance with one inventory search, as getInstance does, and also reads
+// its product tier version, so version-upgrade doesn't search for the instance again for its source version.
+func lookUpVersionUpgradeInstance(ctx context.Context, token, instanceID string) (versionUpgradeInstance, error) {
 	searchRes, err := dataaccess.SearchInventory(ctx, token, fmt.Sprintf("resourceinstance:%s", instanceID))
 	if err != nil {
-		return "", err
+		return versionUpgradeInstance{}, err
 	}
 	for _, instance := range searchRes.ResourceInstanceResults {
-		if instance.Id == instanceID && instance.ProductTierVersion != nil && *instance.ProductTierVersion != "" {
-			return *instance.ProductTierVersion, nil
+		if instance.Id == instanceID {
+			result := versionUpgradeInstance{
+				ServiceID:     instance.ServiceId,
+				EnvironmentID: instance.ServiceEnvironmentId,
+				ProductTierID: instance.ProductTierId,
+			}
+			if instance.ProductTierVersion != nil {
+				result.TierVersion = *instance.ProductTierVersion
+			}
+			return result, nil
 		}
 	}
-	instance, err := dataaccess.DescribeResourceInstance(ctx, token, serviceID, environmentID, instanceID)
+	return versionUpgradeInstance{}, fmt.Errorf("%s not found. Please check the instance ID and try again", instanceID)
+}
+
+// instanceTierVersion returns the product tier version the instance is on, which is the upgrade's source version.
+// It describes the instance only if the inventory search didn't return the version.
+func instanceTierVersion(ctx context.Context, token, instanceID string, instance versionUpgradeInstance) (string, error) {
+	if instance.TierVersion != "" {
+		return instance.TierVersion, nil
+	}
+	described, err := dataaccess.DescribeResourceInstance(ctx, token, instance.ServiceID, instance.EnvironmentID, instanceID)
 	if err != nil {
 		return "", err
 	}
-	if instance.TierVersion == "" {
+	if described.TierVersion == "" {
 		return "", fmt.Errorf("couldn't find the version of instance %s", instanceID)
 	}
-	return instance.TierVersion, nil
+	return described.TierVersion, nil
 }
 
 // instanceUpgrade is the state of one instance's upgrade in an upgrade path.
@@ -108,9 +135,10 @@ func describeInstanceUpgrade(ctx context.Context, token, serviceID, productTierI
 
 // waitForInstanceUpgrade polls the upgrade until done returns true or the upgrade path ends. An upgrade path that
 // ends without listing the instance rejected it. An upgrade path that ends while the instance's status hasn't
-// caught up is checked versionUpgradeReasonPolls more times, then the wait ends with an error.
+// caught up is checked versionUpgradeReasonPolls more times, then the wait ends with an error. onStatus, if set,
+// gets the instance's status after each poll.
 func waitForInstanceUpgrade(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string,
-	timeout time.Duration, done func(instanceUpgrade) bool) (instanceUpgrade, error) {
+	timeout time.Duration, done func(instanceUpgrade) bool, onStatus func(model.InstanceUpgradeStatus)) (instanceUpgrade, error) {
 	var deadline time.Time
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
@@ -120,6 +148,9 @@ func waitForInstanceUpgrade(ctx context.Context, token, serviceID, productTierID
 		upgrade, err := describeInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID)
 		if err != nil {
 			return upgrade, err
+		}
+		if onStatus != nil {
+			onStatus(upgrade.Status)
 		}
 		if done(upgrade) {
 			return upgrade, nil
@@ -154,7 +185,7 @@ func waitForInstanceUpgrade(ctx context.Context, token, serviceID, productTierID
 // the upgrade already ended without completing, it also waits briefly for the failure reason.
 func waitForInstanceUpgradeStart(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string) (instanceUpgrade, error) {
 	upgrade, err := waitForInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID, versionUpgradeStartTimeout,
-		func(upgrade instanceUpgrade) bool { return upgrade.Status.HasStarted() })
+		func(upgrade instanceUpgrade) bool { return upgrade.Status.HasStarted() }, nil)
 	if err == nil && upgrade.Status.IsFinal() {
 		upgrade = waitForFailureReason(ctx, token, serviceID, productTierID, upgradePathID, instanceID, upgrade)
 	}
@@ -166,10 +197,11 @@ func waitForInstanceUpgradeStart(ctx context.Context, token, serviceID, productT
 const versionUpgradeReasonPolls = 3
 
 // waitForInstanceUpgradeResult waits until the instance's upgrade ends. If it didn't complete, it also waits
-// briefly for the failure reason.
-func waitForInstanceUpgradeResult(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string) (instanceUpgrade, error) {
+// briefly for the failure reason. onStatus, if set, gets the instance's status after each poll.
+func waitForInstanceUpgradeResult(ctx context.Context, token, serviceID, productTierID, upgradePathID, instanceID string,
+	onStatus func(model.InstanceUpgradeStatus)) (instanceUpgrade, error) {
 	upgrade, err := waitForInstanceUpgrade(ctx, token, serviceID, productTierID, upgradePathID, instanceID, 0,
-		func(upgrade instanceUpgrade) bool { return upgrade.Status.IsFinal() })
+		func(upgrade instanceUpgrade) bool { return upgrade.Status.IsFinal() }, onStatus)
 	if err == nil {
 		upgrade = waitForFailureReason(ctx, token, serviceID, productTierID, upgradePathID, instanceID, upgrade)
 	}
@@ -190,6 +222,28 @@ func waitForFailureReason(ctx context.Context, token, serviceID, productTierID, 
 		}
 	}
 	return upgrade
+}
+
+// instanceUpgradeStatusMessage describes the instance's upgrade status while version-upgrade waits for the result,
+// so a rollback after a failed upgrade shows up as it runs.
+func instanceUpgradeStatusMessage(instanceID, sourceVersion, targetVersion string, status model.InstanceUpgradeStatus) string {
+	switch status {
+	case "", model.InstanceUpgradePending, model.InstanceUpgradeScheduled:
+		return fmt.Sprintf("Waiting for the upgrade of instance %s to start", instanceID)
+	case model.InstanceUpgradeInProgress:
+		return fmt.Sprintf("Upgrading instance %s to version %s", instanceID, targetVersion)
+	case model.InstanceUpgradeRollingBack:
+		return fmt.Sprintf("The upgrade failed; rolling back instance %s to version %s", instanceID, sourceVersion)
+	case model.InstanceUpgradeComplete:
+		return fmt.Sprintf("Upgraded instance %s to version %s", instanceID, targetVersion)
+	case model.InstanceUpgradeRolledBack:
+		return fmt.Sprintf("The upgrade failed; rolled back instance %s to version %s", instanceID, sourceVersion)
+	case model.InstanceUpgradeFailed:
+		return fmt.Sprintf("The upgrade of instance %s to version %s failed", instanceID, targetVersion)
+	case model.InstanceUpgradeRollbackFailed:
+		return fmt.Sprintf("The upgrade of instance %s failed and so did its rollback to version %s", instanceID, sourceVersion)
+	}
+	return fmt.Sprintf("Upgrade of instance %s: %s", instanceID, status)
 }
 
 func rejectedInstanceError(upgradePathID, instanceID, reason string) error {

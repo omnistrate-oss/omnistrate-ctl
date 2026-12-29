@@ -14,18 +14,18 @@ omnistrate-ctl upgrade change-upgrade-policy <upgrade-path-id> [flags]
 
 ```
 # Roll back instances whose upgrade fails in a scheduled upgrade path
-omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --service-id s-abcd1234 --product-tier-id pt-abcd1234 --upgrade-failure-policy AutoRollback
+omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy AutoRollback
 
 # Leave instances whose upgrade fails as they are (the default)
-omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --service-id s-abcd1234 --product-tier-id pt-abcd1234 --upgrade-failure-policy ManualRollForward
+omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy ManualRollForward
 ```
 
 ### Options
 
 ```
   -h, --help                            help for change-upgrade-policy
-  -p, --product-tier-id string          Product tier ID (required)
-  -s, --service-id string               Service ID (required)
+  -p, --product-tier-id string          Product tier ID. Looked up from the upgrade if omitted
+  -s, --service-id string               Service ID. Looked up from the upgrade if omitted
       --upgrade-failure-policy string   What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, AutoRollback rolls it back to its previous version
 ```
 

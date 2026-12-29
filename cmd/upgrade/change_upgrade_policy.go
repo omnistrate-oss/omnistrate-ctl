@@ -1,21 +1,24 @@
 package upgrade
 
 import (
+	"context"
 	"errors"
+	"fmt"
 
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/config"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/dataaccess"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/model"
 	"github.com/omnistrate-oss/omnistrate-ctl/internal/utils"
+	openapiclientfleet "github.com/omnistrate-oss/omnistrate-sdk-go/fleet"
 	"github.com/spf13/cobra"
 )
 
 const changeUpgradePolicyExample = `# Roll back instances whose upgrade fails in a scheduled upgrade path
-omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --service-id s-abcd1234 --product-tier-id pt-abcd1234 --upgrade-failure-policy AutoRollback
+omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy AutoRollback
 
 # Leave instances whose upgrade fails as they are (the default)
-omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --service-id s-abcd1234 --product-tier-id pt-abcd1234 --upgrade-failure-policy ManualRollForward`
+omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy ManualRollForward`
 
 var errNoUpgradePolicySetting = errors.New("nothing to change: set --upgrade-failure-policy")
 
@@ -31,13 +34,10 @@ var changeUpgradePolicyCmd = &cobra.Command{
 }
 
 func init() {
-	changeUpgradePolicyCmd.Flags().StringP("service-id", "s", "", "Service ID (required)")
-	changeUpgradePolicyCmd.Flags().StringP("product-tier-id", "p", "", "Product tier ID (required)")
+	changeUpgradePolicyCmd.Flags().StringP("service-id", "s", "", "Service ID. Looked up from the upgrade if omitted")
+	changeUpgradePolicyCmd.Flags().StringP("product-tier-id", "p", "", "Product tier ID. Looked up from the upgrade if omitted")
 	changeUpgradePolicyCmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
 	_ = changeUpgradePolicyCmd.RegisterFlagCompletionFunc("upgrade-failure-policy", cobra.FixedCompletions(model.UpgradeFailurePolicyValues, cobra.ShellCompDirectiveNoFileComp))
-
-	_ = changeUpgradePolicyCmd.MarkFlagRequired("service-id")
-	_ = changeUpgradePolicyCmd.MarkFlagRequired("product-tier-id")
 }
 
 func runChangeUpgradePolicy(cmd *cobra.Command, args []string) error {
@@ -62,11 +62,52 @@ func runChangeUpgradePolicy(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if serviceID == "" || productTierID == "" {
+		if serviceID, productTierID, err = lookUpUpgradePath(cmd.Context(), token, upgradePathID, serviceID, productTierID); err != nil {
+			return err
+		}
+	}
+
 	result, err := dataaccess.ChangeUpgradePathUpgradePolicy(cmd.Context(), token, serviceID, productTierID, upgradePathID, upgradeFailurePolicy)
 	if err != nil {
 		return err
 	}
 
 	output, _ := cmd.Flags().GetString("output")
-	return utils.PrintTextTableJsonArrayOutput(output, []interface{}{result})
+	return utils.PrintTextTableJsonArrayOutput(output, []interface{}{upgradePolicyOutput(result)})
+}
+
+// lookUpUpgradePath finds the service and product tier of an upgrade path, as upgrade status and cancel do, and
+// fills in whichever of them wasn't given.
+func lookUpUpgradePath(ctx context.Context, token, upgradePathID, serviceID, productTierID string) (string, string, error) {
+	searchRes, err := dataaccess.SearchInventory(ctx, token, fmt.Sprintf("upgradepath:%s", upgradePathID))
+	if err != nil {
+		return "", "", err
+	}
+	for _, upgradePath := range searchRes.UpgradePathResults {
+		if upgradePath.Id != upgradePathID {
+			continue
+		}
+		if serviceID == "" {
+			serviceID = upgradePath.ServiceId
+		}
+		if productTierID == "" {
+			productTierID = upgradePath.ProductTierID
+		}
+		return serviceID, productTierID, nil
+	}
+	return "", "", fmt.Errorf("%s not found", upgradePathID)
+}
+
+// upgradePolicyOutput is what change-upgrade-policy prints: the upgrade and its policy, not every field of the
+// upgrade path, which makes too wide a table.
+func upgradePolicyOutput(upgradePath *openapiclientfleet.UpgradePath) model.UpgradePolicy {
+	return model.UpgradePolicy{
+		UpgradeID:            upgradePath.UpgradePathId,
+		Status:               upgradePath.Status,
+		SourceVersion:        upgradePath.SourceVersion,
+		TargetVersion:        upgradePath.TargetVersion,
+		ScheduledDate:        upgradePath.PlannedExecutionDate,
+		UpgradeFailurePolicy: upgradePath.UpgradeFailurePolicy,
+	}
 }
