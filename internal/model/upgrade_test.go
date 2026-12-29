@@ -15,10 +15,13 @@ func TestParseUpgradeFailurePolicy(t *testing.T) {
 		wantErr string
 	}{
 		{name: "not set sends nothing", value: "", want: nil},
-		{name: "manual roll forward", value: "ManualRollForward", want: new("ManualRollForward")},
-		{name: "auto rollback", value: "AutoRollback", want: new("AutoRollback")},
-		{name: "wrong case", value: "autorollback", wantErr: `invalid upgrade failure policy "autorollback"`},
-		{name: "unknown", value: "Retry", wantErr: "must be ManualRollForward or AutoRollback"},
+		{name: "manual roll forward", value: "manual-roll-forward", want: new("ManualRollForward")},
+		{name: "auto rollback", value: "auto-rollback", want: new("AutoRollback")},
+		{name: "API name", value: "AutoRollback", want: new("AutoRollback")},
+		{name: "API name for the default", value: "ManualRollForward", want: new("ManualRollForward")},
+		{name: "any case and separator", value: "Auto_Rollback", want: new("AutoRollback")},
+		{name: "lowercase without dashes", value: "manualrollforward", want: new("ManualRollForward")},
+		{name: "unknown", value: "Retry", wantErr: `invalid upgrade failure policy "Retry": must be manual-roll-forward or auto-rollback`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

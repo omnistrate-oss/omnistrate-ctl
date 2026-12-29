@@ -1,6 +1,9 @@
 package model
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // UpgradePathStatus represents the status of an upgrade path
 type UpgradePathStatus string
@@ -81,23 +84,34 @@ type InstanceConfigurationOverrides map[string]ResourceConfigurationOverride
 // UpgradeConfigurationOverrides is an upgrade's configuration overrides, by instance ID.
 type UpgradeConfigurationOverrides map[string]InstanceConfigurationOverrides
 
+// The --upgrade-failure-policy flag values, in ctl's lowercase format. The CLI sends the API value.
+const (
+	ManualRollForwardFlagValue = "manual-roll-forward"
+	AutoRollbackFlagValue      = "auto-rollback"
+)
+
 // UpgradeFailurePolicyFlagUsage is the help text of the --upgrade-failure-policy flag.
-const UpgradeFailurePolicyFlagUsage = "What to do with an instance whose upgrade fails: ManualRollForward (default) leaves it failed, " +
-	"AutoRollback rolls it back to its previous version"
+const UpgradeFailurePolicyFlagUsage = "What to do with an instance whose upgrade fails: " + ManualRollForwardFlagValue +
+	" (default) leaves it failed, " + AutoRollbackFlagValue + " rolls it back to its previous version"
 
 // UpgradeFailurePolicyValues are the values of the --upgrade-failure-policy flag, for shell completion.
-var UpgradeFailurePolicyValues = []string{string(ManualRollForward), string(AutoRollback)}
+var UpgradeFailurePolicyValues = []string{ManualRollForwardFlagValue, AutoRollbackFlagValue}
 
-// ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag. An empty value means the flag wasn't
+// ParseUpgradeFailurePolicy validates the --upgrade-failure-policy flag and returns the API value to send. It
+// takes the flag values (manual-roll-forward, auto-rollback) and the API names (ManualRollForward,
+// AutoRollback), in any case and with or without dashes or underscores. An empty value means the flag wasn't
 // set, so nothing is sent and the server default applies.
 func ParseUpgradeFailurePolicy(value string) (*string, error) {
-	switch UpgradeFailurePolicy(value) {
-	case "":
+	if value == "" {
 		return nil, nil
-	case ManualRollForward, AutoRollback:
-		return &value, nil
 	}
-	return nil, fmt.Errorf("invalid upgrade failure policy %q: must be %s or %s", value, ManualRollForward, AutoRollback)
+	normalized := strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(value))
+	for _, policy := range []UpgradeFailurePolicy{ManualRollForward, AutoRollback} {
+		if normalized == strings.ToLower(string(policy)) {
+			return new(string(policy)), nil
+		}
+	}
+	return nil, fmt.Errorf("invalid upgrade failure policy %q: must be %s or %s", value, ManualRollForwardFlagValue, AutoRollbackFlagValue)
 }
 
 type UpgradeStatus struct {

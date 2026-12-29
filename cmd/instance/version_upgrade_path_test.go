@@ -218,3 +218,18 @@ func TestInstanceUpgradeStatusMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestVersionUpgradeOutputAddsTheUpgradeID(t *testing.T) {
+	instance := model.Instance{InstanceID: "instance-1", Version: "2.0", Status: "DEPLOYING"}
+	instanceJSON, err := json.Marshal(instance)
+	require.NoError(t, err)
+	var want map[string]any
+	require.NoError(t, json.Unmarshal(instanceJSON, &want))
+	want["upgrade_id"] = "upgrade-1"
+
+	outputJSON, err := json.Marshal(versionUpgradeOutput{Instance: instance, UpgradeID: "upgrade-1"})
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(outputJSON, &got))
+	require.Equal(t, want, got, "the instance's fields are unchanged and upgrade_id is added")
+}

@@ -34,6 +34,13 @@ func upgradeConfigurationOverrides(instanceID string, resourceOverrides map[stri
 	return model.UpgradeConfigurationOverrides{instanceID: instanceOverrides}
 }
 
+// versionUpgradeOutput is what version-upgrade prints: the instance, as before, and the ID of the upgrade that
+// upgrades it.
+type versionUpgradeOutput struct {
+	model.Instance
+	UpgradeID string `json:"upgrade_id"`
+}
+
 // versionUpgradeInstance is what version-upgrade needs to know about the instance, read with one inventory search.
 type versionUpgradeInstance struct {
 	ServiceID     string

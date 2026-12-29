@@ -15,10 +15,10 @@ import (
 )
 
 const changeUpgradePolicyExample = `# Roll back instances whose upgrade fails in a scheduled upgrade path
-omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy AutoRollback
+omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy auto-rollback
 
 # Leave instances whose upgrade fails as they are (the default)
-omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy ManualRollForward`
+omnistrate-ctl upgrade change-upgrade-policy upgrade-abcd1234 --upgrade-failure-policy manual-roll-forward`
 
 var errNoUpgradePolicySetting = errors.New("nothing to change: set --upgrade-failure-policy")
 

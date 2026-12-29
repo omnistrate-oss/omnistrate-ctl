@@ -138,7 +138,7 @@ func Test_upgrade_with_auto_rollback(t *testing.T) {
 	cmd.RootCmd.SetArgs([]string{
 		"upgrade", "instance-test",
 		"--version", "2.0",
-		"--upgrade-failure-policy", "AutoRollback",
+		"--upgrade-failure-policy", "auto-rollback",
 		"--output", "json",
 	})
 	require.NoError(t, cmd.RootCmd.ExecuteContext(context.Background()))
@@ -160,7 +160,7 @@ func Test_upgrade_rejects_unknown_failure_policy(t *testing.T) {
 		"--upgrade-failure-policy", "Retry",
 		"--output", "json",
 	})
-	require.ErrorContains(t, cmd.RootCmd.ExecuteContext(context.Background()), "must be ManualRollForward or AutoRollback")
+	require.ErrorContains(t, cmd.RootCmd.ExecuteContext(context.Background()), "must be manual-roll-forward or auto-rollback")
 	require.Nil(t, captured.body(), "no upgrade is created")
 }
 
@@ -217,7 +217,7 @@ func Test_instance_version_upgrade_auto_rollback(t *testing.T) {
 			cmd.RootCmd.SetArgs([]string{
 				"instance", "version-upgrade", "instance-test",
 				"--target-tier-version", "2.0",
-				"--upgrade-failure-policy", "AutoRollback",
+				"--upgrade-failure-policy", "auto-rollback",
 				"--wait",
 			})
 			err := cmd.RootCmd.ExecuteContext(context.Background())

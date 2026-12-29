@@ -84,7 +84,7 @@ func Test_upgrade_change_upgrade_policy(t *testing.T) {
 		"upgrade", "change-upgrade-policy", "upgrade-test",
 		"--service-id", "s-test",
 		"--product-tier-id", "pt-test",
-		"--upgrade-failure-policy", "AutoRollback",
+		"--upgrade-failure-policy", "auto-rollback",
 		"--output", "json",
 	})
 	require.NoError(t, cmd.RootCmd.ExecuteContext(context.Background()))

@@ -27,7 +27,7 @@ omnistrate-ctl instance version-upgrade instance-abcd1234 --upgrade-configuratio
 omnistrate-ctl instance version-upgrade instance-abcd1234 --upgrade-configuration-override /path/to/config.yaml --target-tier-version 3.0 --wait
 
 # Issue a version upgrade that rolls the instance back to its current version if the upgrade fails
-omnistrate-ctl instance version-upgrade instance-abcd1234 --target-tier-version 3.0 --upgrade-failure-policy AutoRollback --wait
+omnistrate-ctl instance version-upgrade instance-abcd1234 --target-tier-version 3.0 --upgrade-failure-policy auto-rollback --wait
 
 # [HELM ONLY] Use generate-configuration with a target tier version to generate a default deployment instance configuration file based on the current helm values as well as the proposed helm values for the target tier version
 omnistrate-ctl instance version-upgrade instance-abcd1234 --existing-configuration existing-config.yaml --proposed-configuration proposed-config.yaml --generate-configuration --target-tier-version 3.0
@@ -381,8 +381,8 @@ func runVersionUpgrade(cmd *cobra.Command, args []string) error {
 	// Format instance
 	formattedInstance := formatInstance(&searchRes.ResourceInstanceResults[0], false)
 
-	// Print output
-	if err = utils.PrintTextTableJsonOutput(output, formattedInstance); err != nil {
+	// Print output, with the upgrade that upgrades the instance, to check it with upgrade status
+	if err = utils.PrintTextTableJsonOutput(output, versionUpgradeOutput{Instance: formattedInstance, UpgradeID: upgradePathID}); err != nil {
 		return err
 	}
 
