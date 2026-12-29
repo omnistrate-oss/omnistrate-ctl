@@ -16,10 +16,12 @@ Below info served as service plan identifiers:
   - service plan name (the name field of x-omnistrate-service-plan tag in compose spec file, required)
 If the identifiers match an existing service plan, it will update that plan. Otherwise, it'll create a new service plan. 
 
+When the build releases a service plan, it renders every system and custom workflow of the plan with sample values and checks each one the way a workflow run does. A problem that would stop a run, such as an unresolved reference, an unsupported resource flag or an Argo expression template, is reported as a warning, and the build succeeds. In text output the warnings go to stderr. In JSON output (-o json) they are in the "warnings" list, which is empty when there are none. Use --strict to fail the build on these warnings instead; the failed build releases nothing and exits with a non-zero status.
+
 This command has an interactive mode. In this mode, you can choose to promote the service plan to production by interacting with the prompts.
 
 ```
-omnistrate-ctl build [--file=file] [--spec-type=spec-type] [--product-name=service-name] [--description=service-description] [--service-logo-url=service-logo-url] [--environment=environment-name] [--environment-type=environment-type] [--release] [--release-as-preferred] [--no-release-as-preferred] [--release-description=release-description][--interactive] [--image=image-url] [--image-registry-auth-username=username] [--image-registry-auth-password=password] [--env-var="key=var"] [flags]
+omnistrate-ctl build [--file=file] [--spec-type=spec-type] [--product-name=service-name] [--description=service-description] [--service-logo-url=service-logo-url] [--environment=environment-name] [--environment-type=environment-type] [--release] [--release-as-preferred] [--no-release-as-preferred] [--release-description=release-description] [--strict] [--interactive] [--image=image-url] [--image-registry-auth-username=username] [--image-registry-auth-password=password] [--env-var="key=var"] [flags]
 ```
 
 ### Examples
@@ -62,6 +64,9 @@ omnistrate-ctl build --spec-type ServicePlanSpec --file spec.yaml --product-name
 # Build service from image in dev environment
 omnistrate-ctl build --image docker.io/mysql:5.7 --product-name MySQL --env-var "MYSQL_ROOT_PASSWORD=password" --env-var "MYSQL_DATABASE=mydb"
 
+# Build service with service specification and fail the build if a workflow would fail to render at run time
+omnistrate-ctl build --spec-type ServicePlanSpec --file spec.yaml --product-name "My Service" --release-as-preferred --strict
+
 # Build service with private image in dev environment
 omnistrate-ctl build --image docker.io/namespace/my-image:v1.2 --product-name "My Service" --image-registry-auth-username username --image-registry-auth-password password --env-var KEY1:VALUE1 --env-var KEY2:VALUE2
 
@@ -85,6 +90,7 @@ omnistrate-ctl build --image docker.io/namespace/my-image:v1.2 --product-name "M
       --release-description string          Used together with --release or --release-as-preferred flag. Provide a description for the release version
       --service-logo-url string             URL to the service logo
   -s, --spec-type string                    Spec type (will infer from file if not provided). Valid options include: 'DockerCompose', 'ServicePlanSpec'
+      --strict                              Fail the build when it finds a problem that would stop a workflow run. Without it, the build succeeds and reports the problems as warnings
 ```
 
 ### Options inherited from parent commands

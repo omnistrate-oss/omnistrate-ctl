@@ -78,6 +78,7 @@ omnistrate-ctl build-from-repo
       --skip-environment-promotion          Skip creating and promoting to the production environment (use --skip-environment-promotion=false to promote) (default true)
       --skip-saas-portal-init               Skip initializing the SaaS Portal
       --skip-service-build                  Skip building the service from the compose spec
+      --strict                              Fail the build when it finds a problem that would stop a workflow run. Without it, the build succeeds and prints the problems as warnings to stderr
 ```
 
 ### Options inherited from parent commands

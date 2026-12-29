@@ -30,6 +30,7 @@ omnistrate-ctl service-plan release --service-id=[service-id] --plan-id=[plan-id
       --release-as-preferred         Release the service plan as preferred
       --release-description string   Set custom release description for this release version
       --service-id string            Service ID. Required if service name is not provided
+      --strict                       Fail the release when the build finds a problem that would stop a workflow run. Without it, the release succeeds and prints the problems as warnings
 ```
 
 ### Options inherited from parent commands
