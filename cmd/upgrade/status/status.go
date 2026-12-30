@@ -100,16 +100,18 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 
 		LastUpgradeStatus = model.UpgradeStatus{
-			UpgradeID:      upgradePathID,
-			Total:          upgrade.TotalCount,
-			Pending:        upgrade.PendingCount,
-			InProgress:     upgrade.InProgressCount,
-			Completed:      upgrade.CompletedCount,
-			Failed:         upgrade.FailedCount,
-			Scheduled:      utils.FromInt64Ptr(upgrade.ScheduledCount),
-			Skipped:        upgrade.SkippedCount,
-			Status:         upgrade.Status,
-			NotifyCustomer: utils.FromPtrOrDefault(upgrade.NotifyCustomer, false),
+			UpgradeID:            upgradePathID,
+			Total:                upgrade.TotalCount,
+			Pending:              upgrade.PendingCount,
+			InProgress:           upgrade.InProgressCount,
+			Completed:            upgrade.CompletedCount,
+			Failed:               upgrade.FailedCount,
+			Scheduled:            utils.FromInt64Ptr(upgrade.ScheduledCount),
+			Skipped:              upgrade.SkippedCount,
+			Status:               upgrade.Status,
+			NotifyCustomer:       utils.FromPtrOrDefault(upgrade.NotifyCustomer, false),
+			RolledBack:           upgrade.RolledBackCount,
+			UpgradeFailurePolicy: upgrade.UpgradeFailurePolicy,
 		}
 		formattedUpgradeStatuses = append(formattedUpgradeStatuses, &LastUpgradeStatus)
 	}

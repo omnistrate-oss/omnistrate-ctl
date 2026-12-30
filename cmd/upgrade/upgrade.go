@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/omnistrate-oss/omnistrate-ctl/cmd/common"
@@ -50,6 +51,7 @@ func init() {
 	Cmd.AddCommand(listCmd)
 	Cmd.AddCommand(describeCmd)
 	Cmd.AddCommand(changeTargetVersionCmd)
+	Cmd.AddCommand(changeUpgradePolicyCmd)
 	Cmd.AddCommand(status.Cmd)
 	Cmd.AddCommand(manageupgradelifecycle.CancelCmd)
 	Cmd.AddCommand(manageupgradelifecycle.ResumeCmd)
@@ -64,6 +66,8 @@ func init() {
 	Cmd.Flags().StringP("scheduled-date", "", "", "Specify the scheduled date for the upgrade.")
 	Cmd.Flags().Bool("notify-customer", false, "Enable customer notifications for the upgrade")
 	Cmd.Flags().IntP("max-concurrent-upgrades", "", 0, "Maximum number of concurrent upgrades (1-25). If 0 or not specified, uses system default.")
+	Cmd.Flags().String("upgrade-failure-policy", "", model.UpgradeFailurePolicyFlagUsage)
+	_ = Cmd.RegisterFlagCompletionFunc("upgrade-failure-policy", cobra.FixedCompletions(model.UpgradeFailurePolicyValues, cobra.ShellCompDirectiveNoFileComp))
 }
 
 type Args struct {
@@ -81,9 +85,22 @@ var UpgradePathIDs []string
 type Res struct {
 	UpgradePathID string
 	InstanceIDs   []string
+	// UpgradeFailurePolicy is the upgrade failure policy the server applied, set only when one was requested
+	UpgradeFailurePolicy *string
+}
+
+// upgradeVerbs are the words upgrade and upgrade create use in their messages; otherwise the two commands are the same.
+type upgradeVerbs struct {
+	Progressive string // "Scheduling"
+	Past        string // "scheduled"
 }
 
 func run(cmd *cobra.Command, args []string) error {
+	return createUpgradePaths(cmd, args, upgradeVerbs{Progressive: "Scheduling", Past: "scheduled"}, true)
+}
+
+// createUpgradePaths runs upgrade and upgrade create. recordUpgradePathIDs sets UpgradePathIDs, as only upgrade does.
+func createUpgradePaths(cmd *cobra.Command, args []string, verbs upgradeVerbs, recordUpgradePathIDs bool) error {
 	defer config.CleanupArgsAndFlags(cmd, &args)
 
 	// Retrieve flags
@@ -131,6 +148,17 @@ func run(cmd *cobra.Command, args []string) error {
 		maxConcurrentUpgradesPtr = &maxConcurrentUpgrades
 	}
 
+	upgradeFailurePolicyFlag, err := cmd.Flags().GetString("upgrade-failure-policy")
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+	upgradeFailurePolicy, err := model.ParseUpgradeFailurePolicy(upgradeFailurePolicyFlag)
+	if err != nil {
+		utils.PrintError(err)
+		return err
+	}
+
 	// Validate input arguments
 	if version == "" && versionName == "" {
 		err = errors.New("version or version name is required")
@@ -156,9 +184,9 @@ func run(cmd *cobra.Command, args []string) error {
 	var spinner *utils.Spinner
 	if output != "json" {
 		sm = utils.NewSpinnerManager()
-		msg := "Scheduling upgrade for all instances"
+		msg := verbs.Progressive + " upgrade for all instances"
 		if len(args) == 1 {
-			msg = fmt.Sprintf("Scheduling upgrade for %s", args[0])
+			msg = fmt.Sprintf("%s upgrade for %s", verbs.Progressive, args[0])
 		}
 		spinner = sm.AddSpinner(msg)
 		sm.Start()
@@ -313,9 +341,12 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create upgrade path
-	UpgradePathIDs = make([]string, 0)
+	var policyWarnings []string
+	if recordUpgradePathIDs {
+		UpgradePathIDs = make([]string, 0)
+	}
 	for upgradeArgs, upgradeRes := range upgrades {
-		upgradePathID, err := dataaccess.CreateUpgradePath(
+		upgradePath, err := dataaccess.CreateUpgradePath(
 			cmd.Context(),
 			token,
 			upgradeArgs.ServiceID,
@@ -326,17 +357,30 @@ func run(cmd *cobra.Command, args []string) error {
 			upgradeRes.InstanceIDs,
 			upgradeArgs.NotifyCustomer,
 			upgradeArgs.MaxConcurrentUpgrades,
+			upgradeFailurePolicy,
+			nil,
 		)
 		if err != nil {
 			utils.HandleSpinnerError(spinner, sm, err)
 			return err
 		}
 
-		upgrades[upgradeArgs].UpgradePathID = upgradePathID
-		UpgradePathIDs = append(UpgradePathIDs, upgradePathID)
+		upgrades[upgradeArgs].UpgradePathID = upgradePath.UpgradePathId
+		if upgradeFailurePolicy != nil {
+			upgrades[upgradeArgs].UpgradeFailurePolicy = upgradePath.UpgradeFailurePolicy
+		}
+		if warning := dataaccess.UpgradeFailurePolicyWarning(upgradePath, upgradeFailurePolicy); warning != "" {
+			policyWarnings = append(policyWarnings, warning)
+		}
+		if recordUpgradePathIDs {
+			UpgradePathIDs = append(UpgradePathIDs, upgradePath.UpgradePathId)
+		}
 	}
 
-	utils.HandleSpinnerSuccess(spinner, sm, "Upgrade scheduled successfully")
+	utils.HandleSpinnerSuccess(spinner, sm, "Upgrade "+verbs.Past+" successfully")
+	for _, warning := range policyWarnings {
+		fmt.Fprintln(os.Stderr, "Warning: "+warning)
+	}
 
 	// Print output
 	formattedUpgrades := make([]model.Upgrade, 0)
@@ -349,13 +393,14 @@ func run(cmd *cobra.Command, args []string) error {
 			NotifyCustomer:        upgradeArgs.NotifyCustomer,
 			ScheduledDate:         upgradeArgs.ScheduledDate,
 			MaxConcurrentUpgrades: upgradeArgs.MaxConcurrentUpgrades,
+			UpgradeFailurePolicy:  upgradeRes.UpgradeFailurePolicy,
 		}
 
 		formattedUpgrades = append(formattedUpgrades, formattedUpgrade)
 	}
 
 	if output != "json" {
-		println("\nThe following upgrades have been scheduled:")
+		println("\nThe following upgrades have been " + verbs.Past + ":")
 	}
 
 	err = utils.PrintTextTableJsonArrayOutput(output, formattedUpgrades)
