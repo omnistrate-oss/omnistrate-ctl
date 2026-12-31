@@ -1,6 +1,6 @@
 module github.com/omnistrate-oss/omnistrate-ctl
 
-go 1.27
+go 1.27.5
 
 require (
 	github.com/atotto/clipboard v0.1.4
