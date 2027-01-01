@@ -14,7 +14,7 @@ func main() {
 	planPath := flag.String("plan", "-", "manual copy plan or managed sync JSON file; - reads stdin")
 	vetter := flag.String("vetter", "", "customer vetting executable; receives one JSON object on stdin per staged artifact")
 	signer := flag.String("signer", "", "customer signing executable; receives one JSON object on stdin per artifact")
-	awsProfile := flag.String("aws-profile", "", "AWS shared-config profile for the destination account")
+	awsProfile := flag.String("aws-profile", "", "AWS shared-config profile for a private ECR destination account; rejected for Artifact Registry")
 	flag.Parse()
 
 	reader, closePlan, err := openPlan(*planPath)

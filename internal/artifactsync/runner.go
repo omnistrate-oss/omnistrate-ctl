@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
@@ -29,6 +30,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -38,11 +40,23 @@ const (
 	maxManifestBytes          = 4 << 20
 )
 
+// Destination registry kinds, as Omnistrate names them.
+const (
+	destinationKindPrivateECR       = "private-ecr"
+	destinationKindArtifactRegistry = "private-gcp-artifact-registry"
+	// artifactRegistryRepositoryPrefix is the single Docker repository that GCP
+	// onboarding creates for managed artifacts; images are nested paths in it.
+	artifactRegistryRepositoryPrefix = "artifacts-system"
+)
+
 var (
 	privateECRRegistryPattern = regexp.MustCompile(`^([0-9]{12})\.dkr\.ecr(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$`)
-	repositoryNamePattern     = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
-	tagPattern                = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
-	sha256DigestPattern       = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	// artifactRegistryPattern matches <location>-docker.pkg.dev/<project> for a
+	// regional location and a project ID that is not domain-scoped.
+	artifactRegistryPattern = regexp.MustCompile(`^([a-z]+-[a-z]+[0-9]+)-docker\.pkg\.dev/([a-z][a-z0-9-]{4,28}[a-z0-9])$`)
+	repositoryNamePattern   = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
+	tagPattern              = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	sha256DigestPattern     = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	// Inherited sources that could otherwise outrank the runner's credentials in a hook.
 	hookCredentialEnvironmentKeys = []string{
 		"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY",
@@ -58,12 +72,17 @@ type Options struct {
 }
 
 type HookInput struct {
-	ArtifactKey       string `json:"artifactKey"`
-	SourceRef         string `json:"sourceRef"`
-	DestinationRef    string `json:"destinationRef"`
+	ArtifactKey    string `json:"artifactKey"`
+	SourceRef      string `json:"sourceRef"`
+	DestinationRef string `json:"destinationRef"`
+	// DestinationDigest is the staged image's digest. For private ECR,
+	// DestinationRef names it by a staging tag; for GCP Artifact Registry, by
+	// this digest.
 	DestinationDigest string `json:"destinationDigest"`
 	DestinationRegion string `json:"destinationRegion"`
-	AWSProfile        string `json:"awsProfile,omitempty"`
+	// DestinationKind is private-ecr or private-gcp-artifact-registry.
+	DestinationKind string `json:"destinationRegistryKind"`
+	AWSProfile      string `json:"awsProfile,omitempty"`
 }
 
 type ecrAPI interface {
@@ -73,7 +92,9 @@ type ecrAPI interface {
 }
 
 type runner struct {
-	plan            model.ManagedArtifactManualCopyPlan
+	plan model.ManagedArtifactManualCopyPlan
+	kind string
+	// registryID is the AWS account of a private ECR destination.
 	registryID      string
 	options         Options
 	ecr             ecrAPI
@@ -88,8 +109,11 @@ type stagedArtifact struct {
 	repositoryName string
 	destination    oras.Target
 	descriptor     ocispec.Descriptor
-	stagingTag     string
-	published      bool
+	// stagingTag holds a private ECR copy until the hooks pass. Artifact
+	// Registry copies are staged untagged and named by digest instead, so no
+	// tag deletion, and no permission beyond writer, is needed afterwards.
+	stagingTag string
+	published  bool
 }
 
 func LoadPlan(reader io.Reader) (model.ManagedArtifactManualCopyPlan, error) {
@@ -112,11 +136,14 @@ func LoadPlan(reader io.Reader) (model.ManagedArtifactManualCopyPlan, error) {
 // artifact is staged before any hook runs, and final tags are published only
 // after both hooks succeed for every artifact.
 func Run(ctx context.Context, plan model.ManagedArtifactManualCopyPlan, options Options) error {
-	plan, registryID, err := normalizePlan(plan)
+	plan, kind, registryID, err := normalizePlan(plan)
 	if err != nil {
 		return err
 	}
 	options.AWSProfile = strings.TrimSpace(options.AWSProfile)
+	if kind == destinationKindArtifactRegistry {
+		return runArtifactRegistry(ctx, plan, options)
+	}
 	loadOptions := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(plan.DestinationRegion)}
 	if options.AWSProfile != "" {
 		loadOptions = append(loadOptions, awsconfig.WithSharedConfigProfile(options.AWSProfile))
@@ -130,33 +157,15 @@ func Run(ctx context.Context, plan model.ManagedArtifactManualCopyPlan, options 
 	if err != nil {
 		return err
 	}
-	sourceAuth := sourceAuthClient()
 	r := &runner{
-		plan:       plan,
-		registryID: registryID,
-		options:    options,
-		ecr:        ecrClient,
-		warnings:   os.Stderr,
-		openSource: func(copySourceRef string) (oras.ReadOnlyGraphTarget, error) {
-			reference, err := registry.ParseReference(strings.TrimPrefix(copySourceRef, "oci://"))
-			if err != nil {
-				return nil, errors.Wrap(err, "parse copy source reference")
-			}
-			source, err := remote.NewRepository(reference.Registry + "/" + reference.Repository)
-			if err != nil {
-				return nil, errors.Wrap(err, "open source repository")
-			}
-			source.Client = sourceAuth
-			return source, nil
-		},
-		openDestination: func(repositoryName string) (oras.Target, error) {
-			destination, err := remote.NewRepository(plan.DestinationRegistry + "/" + repositoryName)
-			if err != nil {
-				return nil, errors.Wrap(err, "open destination repository")
-			}
-			destination.Client = destinationAuth
-			return destination, nil
-		},
+		plan:            plan,
+		kind:            kind,
+		registryID:      registryID,
+		options:         options,
+		ecr:             ecrClient,
+		warnings:        os.Stderr,
+		openSource:      openRemoteSource(dockerAuthClient()),
+		openDestination: openRemoteDestination(plan.DestinationRegistry, destinationAuth),
 	}
 	if options.AWSProfile != "" {
 		// A programmatic profile outranks inherited AWS_ACCESS_KEY_ID in the SDK,
@@ -168,30 +177,103 @@ func Run(ctx context.Context, plan model.ManagedArtifactManualCopyPlan, options 
 	return r.run(ctx)
 }
 
+// runArtifactRegistry copies into a GCP Artifact Registry destination. It
+// authenticates with the operator's Docker credentials, as configured by
+// `gcloud auth configure-docker <location>-docker.pkg.dev`, and creates no
+// repositories: onboarding creates the artifacts-system repository.
+func runArtifactRegistry(ctx context.Context, plan model.ManagedArtifactManualCopyPlan, options Options) error {
+	if options.AWSProfile != "" {
+		return errors.New("--aws-profile applies only to private ECR destinations; Artifact Registry uses your Docker credentials (gcloud auth configure-docker)")
+	}
+	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
+	if err != nil {
+		return errors.Wrap(err, "load Docker credentials for the Artifact Registry destination")
+	}
+	destinationAuth := &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache(), Credential: credentials.Credential(store)}
+	r := &runner{
+		plan:            plan,
+		kind:            destinationKindArtifactRegistry,
+		options:         options,
+		warnings:        os.Stderr,
+		openSource:      openRemoteSource(dockerAuthClient()),
+		openDestination: openRemoteDestination(plan.DestinationRegistry, destinationAuth),
+	}
+	return withArtifactRegistryAuthHint(r.run(ctx), plan.DestinationRegistry)
+}
+
+// withArtifactRegistryAuthHint explains how to fix an Artifact Registry
+// authentication or permission failure.
+func withArtifactRegistryAuthHint(err error, destinationRegistry string) error {
+	var response *errcode.ErrorResponse
+	if !errors.As(err, &response) || (response.StatusCode != http.StatusUnauthorized && response.StatusCode != http.StatusForbidden) {
+		return err
+	}
+	host, _, _ := strings.Cut(destinationRegistry, "/")
+	return errors.Wrapf(err, "Artifact Registry denied access; run 'gcloud auth configure-docker %s' as an identity with roles/artifactregistry.writer on the %s repository", host, artifactRegistryRepositoryPrefix)
+}
+
+func openRemoteSource(client *auth.Client) func(copySourceRef string) (oras.ReadOnlyGraphTarget, error) {
+	return func(copySourceRef string) (oras.ReadOnlyGraphTarget, error) {
+		reference, err := registry.ParseReference(strings.TrimPrefix(copySourceRef, "oci://"))
+		if err != nil {
+			return nil, errors.Wrap(err, "parse copy source reference")
+		}
+		source, err := remote.NewRepository(reference.Registry + "/" + reference.Repository)
+		if err != nil {
+			return nil, errors.Wrap(err, "open source repository")
+		}
+		source.Client = client
+		return source, nil
+	}
+}
+
+func openRemoteDestination(destinationRegistry string, client *auth.Client) func(repositoryName string) (oras.Target, error) {
+	return func(repositoryName string) (oras.Target, error) {
+		destination, err := remote.NewRepository(destinationRegistry + "/" + repositoryName)
+		if err != nil {
+			return nil, errors.Wrap(err, "open destination repository")
+		}
+		destination.Client = client
+		return destination, nil
+	}
+}
+
 func ValidatePlan(plan model.ManagedArtifactManualCopyPlan) error {
-	_, _, err := normalizePlan(plan)
+	_, _, _, err := normalizePlan(plan)
 	return err
 }
 
-func normalizePlan(plan model.ManagedArtifactManualCopyPlan) (model.ManagedArtifactManualCopyPlan, string, error) {
+// normalizePlan validates a plan and returns its destination kind and, for
+// private ECR, the destination AWS account.
+func normalizePlan(plan model.ManagedArtifactManualCopyPlan) (model.ManagedArtifactManualCopyPlan, string, string, error) {
 	plan.DestinationRegistry = strings.TrimRight(strings.TrimSpace(plan.DestinationRegistry), "/")
 	plan.DestinationRegion = strings.TrimSpace(plan.DestinationRegion)
 	plan.DestinationRepositoryPrefix = strings.Trim(strings.TrimSpace(plan.DestinationRepositoryPrefix), "/")
 	if plan.DestinationRegistry == "" || plan.DestinationRegion == "" || plan.DestinationRepositoryPrefix == "" {
-		return plan, "", errors.New("destination registry, region, and repository prefix are required")
+		return plan, "", "", errors.New("destination registry, region, and repository prefix are required")
 	}
-	match := privateECRRegistryPattern.FindStringSubmatch(plan.DestinationRegistry)
-	if match == nil {
-		return plan, "", errors.Errorf("destination registry %q is not a private ECR registry", plan.DestinationRegistry)
-	}
-	if match[2] != plan.DestinationRegion {
-		return plan, "", errors.Errorf("destination registry %q is not in destination region %q", plan.DestinationRegistry, plan.DestinationRegion)
+	kind, registryID := "", ""
+	if match := privateECRRegistryPattern.FindStringSubmatch(plan.DestinationRegistry); match != nil {
+		if match[2] != plan.DestinationRegion {
+			return plan, "", "", errors.Errorf("destination registry %q is not in destination region %q", plan.DestinationRegistry, plan.DestinationRegion)
+		}
+		kind, registryID = destinationKindPrivateECR, match[1]
+	} else if match := artifactRegistryPattern.FindStringSubmatch(plan.DestinationRegistry); match != nil {
+		if match[1] != plan.DestinationRegion {
+			return plan, "", "", errors.Errorf("destination registry %q is not in destination region %q", plan.DestinationRegistry, plan.DestinationRegion)
+		}
+		if plan.DestinationRepositoryPrefix != artifactRegistryRepositoryPrefix {
+			return plan, "", "", errors.Errorf("Artifact Registry repository prefix must be %q, got %q", artifactRegistryRepositoryPrefix, plan.DestinationRepositoryPrefix)
+		}
+		kind = destinationKindArtifactRegistry
+	} else {
+		return plan, "", "", errors.Errorf("destination registry %q is not a private ECR or Artifact Registry registry", plan.DestinationRegistry)
 	}
 	if !repositoryNamePattern.MatchString(plan.DestinationRepositoryPrefix) {
-		return plan, "", errors.Errorf("destination repository prefix %q is invalid", plan.DestinationRepositoryPrefix)
+		return plan, "", "", errors.Errorf("destination repository prefix %q is invalid", plan.DestinationRepositoryPrefix)
 	}
 	if len(plan.Artifacts) == 0 {
-		return plan, "", errors.New("manual copy plan contains no artifacts")
+		return plan, "", "", errors.New("manual copy plan contains no artifacts")
 	}
 	artifacts := make([]model.ManagedArtifactManualCopyArtifact, 0, len(plan.Artifacts))
 	for _, artifact := range plan.Artifacts {
@@ -201,24 +283,24 @@ func normalizePlan(plan model.ManagedArtifactManualCopyPlan) (model.ManagedArtif
 		artifact.Version = strings.TrimSpace(artifact.Version)
 		artifact.RelativePath = strings.Trim(strings.TrimSpace(artifact.RelativePath), "/")
 		if artifact.ArtifactKey == "" || artifact.CopySourceRef == "" || artifact.SourceDigest == "" || artifact.Version == "" {
-			return plan, "", errors.Errorf("artifact %q is missing key, source, digest, or version", artifact.ArtifactKey)
+			return plan, "", "", errors.Errorf("artifact %q is missing key, source, digest, or version", artifact.ArtifactKey)
 		}
 		if strings.HasPrefix(artifact.CopySourceRef, "http://") || strings.HasPrefix(artifact.CopySourceRef, "https://") {
-			return plan, "", errors.Errorf("artifact %q has a non-OCI source %q; manual copy supports OCI registry sources only", artifact.ArtifactKey, artifact.CopySourceRef)
+			return plan, "", "", errors.Errorf("artifact %q has a non-OCI source %q; manual copy supports OCI registry sources only", artifact.ArtifactKey, artifact.CopySourceRef)
 		}
 		if !sha256DigestPattern.MatchString(artifact.SourceDigest) {
-			return plan, "", errors.Errorf("artifact %q has an invalid source digest %q", artifact.ArtifactKey, artifact.SourceDigest)
+			return plan, "", "", errors.Errorf("artifact %q has an invalid source digest %q", artifact.ArtifactKey, artifact.SourceDigest)
 		}
 		if !tagPattern.MatchString(artifact.Version) {
-			return plan, "", errors.Errorf("artifact %q has an invalid version tag %q", artifact.ArtifactKey, artifact.Version)
+			return plan, "", "", errors.Errorf("artifact %q has an invalid version tag %q", artifact.ArtifactKey, artifact.Version)
 		}
 		if !repositoryNamePattern.MatchString(artifact.RelativePath) {
-			return plan, "", errors.Errorf("artifact %q has an invalid relative path %q", artifact.ArtifactKey, artifact.RelativePath)
+			return plan, "", "", errors.Errorf("artifact %q has an invalid relative path %q", artifact.ArtifactKey, artifact.RelativePath)
 		}
 		artifacts = append(artifacts, artifact)
 	}
 	plan.Artifacts = artifacts
-	return plan, match[1], nil
+	return plan, kind, registryID, nil
 }
 
 func (r *runner) run(ctx context.Context) error {
@@ -264,14 +346,19 @@ func (r *runner) run(ctx context.Context) error {
 
 func (r *runner) stage(ctx context.Context, artifact model.ManagedArtifactManualCopyArtifact) (*stagedArtifact, error) {
 	repositoryName := r.plan.DestinationRepositoryPrefix + "/" + artifact.RelativePath
-	if err := r.ensureRepository(ctx, repositoryName); err != nil {
-		return nil, err
+	if r.kind != destinationKindArtifactRegistry {
+		if err := r.ensureRepository(ctx, repositoryName); err != nil {
+			return nil, err
+		}
 	}
 	destination, err := r.openDestination(repositoryName)
 	if err != nil {
 		return nil, err
 	}
-	item := &stagedArtifact{artifact: artifact, repositoryName: repositoryName, destination: destination, stagingTag: stagingTag(artifact)}
+	item := &stagedArtifact{artifact: artifact, repositoryName: repositoryName, destination: destination}
+	if r.kind != destinationKindArtifactRegistry {
+		item.stagingTag = stagingTag(artifact)
+	}
 	// Artifacts already published by a previous run are not copied or re-hooked.
 	published, found, err := resolveTag(ctx, destination, artifact.Version)
 	if err != nil {
@@ -280,6 +367,17 @@ func (r *runner) stage(ctx context.Context, artifact model.ManagedArtifactManual
 	if found && published.Digest.String() == artifact.SourceDigest {
 		item.descriptor = published
 		item.published = true
+		return item, nil
+	}
+	if item.stagingTag == "" {
+		descriptor, err := r.stageByDigest(ctx, artifact, destination)
+		if err != nil {
+			return nil, err
+		}
+		if err = r.verifyStaged(ctx, artifact, destination, descriptor); err != nil {
+			return nil, err
+		}
+		item.descriptor = descriptor
 		return item, nil
 	}
 	descriptor, found, err := resolveTag(ctx, destination, item.stagingTag)
@@ -299,13 +397,39 @@ func (r *runner) stage(ctx context.Context, artifact model.ManagedArtifactManual
 			return nil, errors.Errorf("copied digest mismatch: expected %s, got %s", artifact.SourceDigest, descriptor.Digest)
 		}
 	}
-	if artifact.Type == helmChartArtifactType && strings.TrimSpace(artifact.SourceChecksum) != "" {
-		if err = verifyHelmChartChecksum(ctx, destination, descriptor, artifact.SourceChecksum); err != nil {
-			return nil, err
-		}
+	if err = r.verifyStaged(ctx, artifact, destination, descriptor); err != nil {
+		return nil, err
 	}
 	item.descriptor = descriptor
 	return item, nil
+}
+
+// stageByDigest copies an artifact and its referrers without tagging it. The
+// copy skips content already in the destination but still copies referrers an
+// interrupted earlier run left behind.
+func (r *runner) stageByDigest(ctx context.Context, artifact model.ManagedArtifactManualCopyArtifact, destination oras.Target) (ocispec.Descriptor, error) {
+	source, err := r.openSource(artifact.CopySourceRef)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	descriptor, err := source.Resolve(ctx, artifact.SourceDigest)
+	if err != nil {
+		return ocispec.Descriptor{}, errors.Wrap(err, "resolve source artifact")
+	}
+	if descriptor.Digest.String() != artifact.SourceDigest {
+		return ocispec.Descriptor{}, errors.Errorf("source digest mismatch: expected %s, got %s", artifact.SourceDigest, descriptor.Digest)
+	}
+	if err = oras.ExtendedCopyGraph(ctx, source, destination, descriptor, oras.DefaultExtendedCopyGraphOptions); err != nil {
+		return ocispec.Descriptor{}, errors.Wrap(err, "copy artifact by digest")
+	}
+	return descriptor, nil
+}
+
+func (r *runner) verifyStaged(ctx context.Context, artifact model.ManagedArtifactManualCopyArtifact, destination oras.ReadOnlyTarget, descriptor ocispec.Descriptor) error {
+	if artifact.Type == helmChartArtifactType && strings.TrimSpace(artifact.SourceChecksum) != "" {
+		return verifyHelmChartChecksum(ctx, destination, descriptor, artifact.SourceChecksum)
+	}
+	return nil
 }
 
 func (r *runner) ensureRepository(ctx context.Context, repositoryName string) error {
@@ -341,7 +465,9 @@ func (r *runner) publish(ctx context.Context, item *stagedArtifact) error {
 			return errors.Wrapf(err, "publish tag %s", tag)
 		}
 	}
-	r.removeStagingTag(ctx, item)
+	if item.stagingTag != "" {
+		r.removeStagingTag(ctx, item)
+	}
 	return nil
 }
 
@@ -367,14 +493,28 @@ func (r *runner) removeStagingTag(ctx context.Context, item *stagedArtifact) {
 }
 
 func (r *runner) hookInput(item *stagedArtifact) HookInput {
+	destinationRef := r.plan.DestinationRegistry + "/" + item.repositoryName + "@" + item.descriptor.Digest.String()
+	if item.stagingTag != "" {
+		destinationRef = r.plan.DestinationRegistry + "/" + item.repositoryName + ":" + item.stagingTag
+	}
 	return HookInput{
 		ArtifactKey:       item.artifact.ArtifactKey,
 		SourceRef:         item.artifact.SourceRef,
-		DestinationRef:    r.plan.DestinationRegistry + "/" + item.repositoryName + ":" + item.stagingTag,
+		DestinationRef:    destinationRef,
 		DestinationDigest: item.descriptor.Digest.String(),
 		DestinationRegion: r.plan.DestinationRegion,
+		DestinationKind:   r.destinationKind(),
 		AWSProfile:        r.options.AWSProfile,
 	}
+}
+
+// destinationKind is the runner's destination kind; a runner without one copies
+// to private ECR.
+func (r *runner) destinationKind() string {
+	if r.kind == "" {
+		return destinationKindPrivateECR
+	}
+	return r.kind
 }
 
 func resolveTag(ctx context.Context, target oras.ReadOnlyTarget, tag string) (ocispec.Descriptor, bool, error) {
@@ -435,7 +575,9 @@ func verifyHelmChartChecksum(ctx context.Context, target oras.ReadOnlyTarget, ma
 	return nil
 }
 
-func sourceAuthClient() *auth.Client {
+// dockerAuthClient authenticates with the operator's Docker credential store,
+// including credential helpers such as docker-credential-gcloud.
+func dockerAuthClient() *auth.Client {
 	client := &auth.Client{Client: retry.DefaultClient, Cache: auth.NewCache(), Credential: credentials.Credential(credentials.NewMemoryStore())}
 	if store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{}); err == nil {
 		client.Credential = credentials.Credential(store)
@@ -494,7 +636,10 @@ func executeHook(ctx context.Context, executable, name string, input HookInput, 
 			environment = append(environment, "AWS_CREDENTIAL_EXPIRATION="+credentials.Expires.UTC().Format(time.RFC3339))
 		}
 	}
-	environment = append(environment, "AWS_REGION="+input.DestinationRegion, "AWS_DEFAULT_REGION="+input.DestinationRegion)
+	// The destination region is an AWS region only for private ECR.
+	if input.DestinationKind != destinationKindArtifactRegistry {
+		environment = append(environment, "AWS_REGION="+input.DestinationRegion, "AWS_DEFAULT_REGION="+input.DestinationRegion)
+	}
 	if input.AWSProfile != "" {
 		environment = append(environment, "AWS_PROFILE="+input.AWSProfile)
 	}

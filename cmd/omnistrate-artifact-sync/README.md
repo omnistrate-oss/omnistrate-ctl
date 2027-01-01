@@ -21,25 +21,40 @@ omnistrate-artifact-sync \
   --signer ./sign-artifact
 ```
 
-The destination must be a private ECR registry in the plan's region, and the
-selected AWS profile must be able to describe, create, push to, and untag
-repositories in that registry account. Source registries are read with the
-local Docker credential store. Only OCI registry sources are supported.
+The destination is either a private ECR registry or a GCP Artifact Registry,
+in the plan's region:
 
-Every artifact is copied to a staging tag first. The vetter and signer are
-optional customer executables that run directly, without a shell. The vetter
-runs for every staged artifact, then the signer runs for every staged artifact.
-Each receives one JSON object on stdin with `artifactKey`, `sourceRef`,
-`destinationRef`, `destinationDigest`, `destinationRegion`, and `awsProfile`.
-The runner also sets `AWS_PROFILE`, `AWS_REGION`, and `AWS_DEFAULT_REGION` for
-the hook process, and writes hook output to stderr. With `--aws-profile`, hooks
-also receive the profile's resolved credentials as `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in place of any inherited AWS
-credential variables, so they authenticate as the same identity as the copy.
+- **Private ECR**: the AWS default credential chain, or `--aws-profile`, must be
+  able to describe, create, push to, and untag repositories in that registry
+  account.
+- **GCP Artifact Registry** (`<location>-docker.pkg.dev/<project>`, repository
+  `artifacts-system`): the copy uses your Docker credentials, for example after
+  `gcloud auth configure-docker us-central1-docker.pkg.dev`. The identity needs
+  `roles/artifactregistry.writer` on the `artifacts-system` repository, which
+  onboarding creates; the tool creates no repositories. `--aws-profile` is
+  rejected.
+
+Source registries are read with the local Docker credential store. Only OCI
+registry sources are supported.
+
+Every artifact is staged first: in ECR under a staging tag, in Artifact Registry
+untagged by digest, so nothing has to be untagged afterwards. The vetter and
+signer are optional customer executables that run directly, without a shell.
+The vetter runs for every staged artifact, then the signer runs for every staged
+artifact. Each receives one JSON object on stdin with `artifactKey`,
+`sourceRef`, `destinationRef` (a staging tag for ECR, a digest for Artifact
+Registry), `destinationDigest`, `destinationRegion`, `destinationRegistryKind`
+(`private-ecr` or `private-gcp-artifact-registry`), and `awsProfile`. Hook
+output is written to stderr. For ECR the runner also sets `AWS_PROFILE`,
+`AWS_REGION`, and `AWS_DEFAULT_REGION` for the hook process; with
+`--aws-profile`, hooks also receive the profile's resolved credentials as
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in place
+of any inherited AWS credential variables, so they authenticate as the same
+identity as the copy. For Artifact Registry, hooks authenticate on their own.
 
 The immutable digest alias and canonical version tag are published only after
-both hooks succeed for every artifact; staging tags are then removed. A failed
-hook leaves the staging tags available for inspection and returns a non-zero
+both hooks succeed for every artifact; ECR staging tags are then removed. A
+failed hook leaves staged images in place for inspection and returns a non-zero
 exit status without publishing final tags. Re-running is safe: artifacts whose
 version tag already references the planned digest are skipped, including their
 hooks.
