@@ -16,7 +16,7 @@ authorization and readiness checks to the Omnistrate API.
 
 --manual-sync=true makes private managed artifact syncs for this environment and
 cloud provider MANUAL: the platform does not copy artifacts, and the customer
-populates their ECR from the sync's manual copy plan (for example with
+populates their private ECR or Artifact Registry from the sync's manual copy plan (for example with
 'managed-artifact sync copy') and then runs 'managed-artifact sync refresh-status'.
 This is the only setting that makes a sync MANUAL. With --manual-sync=false, a
 target whose account disables automatic private artifact publication, or whose
